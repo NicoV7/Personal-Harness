@@ -319,6 +319,51 @@ def export_memories() -> None:
     _not_implemented("export-memories", "provider export (P6) not in this build")
 
 
+orca_app = typer.Typer(
+    no_args_is_help=True, help="Spawn Orca worktree agents seeded with BetterAI skills."
+)
+app.add_typer(orca_app, name="orca")
+
+
+@orca_app.command("spawn")
+def orca_spawn(
+    task: str = typer.Argument(..., help="The work to hand the spawned agent"),
+    repo: str = typer.Option(..., "--repo", help="Orca repo selector (name or path)"),
+    agent: str = typer.Option("claude", "--agent", help="Agent CLI: claude|codex|gemini|opencode"),
+    base_branch: str = typer.Option(None, "--base-branch", help="Branch the worktree forks from"),
+    plan_mode: str = typer.Option(
+        "auto", "--plan-mode", help="on|off|auto (auto flips to plan for design/multi-step tasks)"
+    ),
+    top_k: int = typer.Option(8, "--top-k", help="How many retrieved skills to seed"),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Print the orca argv without spawning"),
+) -> None:
+    """Retrieve task-scoped skills and spawn an Orca worktree agent whose first
+    prompt carries them (and a plan-mode preamble when the task warrants it)."""
+    from app import orca as orca_ops
+
+    def prepare() -> tuple[bool, list[dict]]:
+        orca_ops.validate_agent(agent)
+        in_plan = orca_ops.resolve_plan_mode(plan_mode, task)
+        result = mcp_call(_user_home(), "query_skills", {"context": {"intent": task}, "top_k": top_k})
+        return in_plan, orca_ops.skills_from_result(result)
+
+    in_plan, artifacts = _fail_loud(prepare)
+    prompt = orca_ops.build_prompt(task, artifacts, plan_mode=in_plan)
+    argv = orca_ops.spawn_argv(
+        repo=repo, agent=agent, prompt=prompt, base_branch=base_branch, name=orca_ops.slug(task)
+    )
+    if dry_run:
+        typer.echo(json.dumps({"plan_mode": in_plan, "skills": [a["id"] for a in artifacts], "argv": argv}))
+        return
+    result = subprocess.run(argv, check=False)
+    if result.returncode != 0:
+        _print_exit(Errors.container_op_failed(f"orca worktree create exited {result.returncode}"))
+    typer.echo(
+        f"betterai orca spawn: launched {agent} in a new worktree "
+        f"({len(artifacts)} skills, plan_mode={in_plan})"
+    )
+
+
 eval_app = typer.Typer(no_args_is_help=True, help="Task evals (A/B + blind judge) and smoke.")
 app.add_typer(eval_app, name="eval")
 
