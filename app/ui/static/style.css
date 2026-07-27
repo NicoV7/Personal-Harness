@@ -69,3 +69,19 @@ article h2 { font-size: 15px; } article h3 { font-size: 14px; }
 .row { flex-direction: row !important; align-items: center; gap: 8px; }
 .fix { margin-top: 3px; }
 .fix code { color: var(--accent); }
+
+/* Setup wizard */
+.wizard { display: flex; gap: 16px; align-items: flex-start; }
+.wizard-main { display: flex; gap: 16px; flex: 1; min-width: 0; }
+.step-rail { display: flex; flex-direction: column; gap: 2px; min-width: 150px; }
+.step-rail a { padding: 7px 10px; border-radius: 6px; cursor: pointer; color: var(--muted); }
+.step-rail a.done { color: var(--ok); }
+.step-rail a.active { background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent); }
+.step-card { flex: 1; min-width: 0; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); padding: 18px; display: flex; flex-direction: column; gap: 12px; align-items: flex-start; }
+.step-card input { width: 100%; max-width: 420px; }
+.agent-chat { width: 300px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); padding: 12px; display: flex; flex-direction: column; gap: 8px; max-height: 75vh; overflow-y: auto; }
+.agent-chat h3 { margin: 0; font-size: 13px; color: var(--muted); }
+.chat-msg { border-left: 2px solid var(--accent); padding: 4px 10px; font-size: 13px; }
+.chips { display: flex; gap: 6px; flex-wrap: wrap; }
+.chip-btn { font-size: 12px; }
+.check { display: flex; gap: 6px; align-items: center; }

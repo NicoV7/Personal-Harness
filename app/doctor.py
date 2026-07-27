@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import subprocess
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -37,14 +38,43 @@ class DoctorCheck:
         return asdict(self)
 
 
+def docker_daemon_ok() -> tuple[bool, str]:
+    """Is the docker daemon reachable? `docker` on PATH is not enough -- the
+    daemon can be installed but not running, which is the common first-run
+    failure that otherwise surfaces only as an opaque BAI-606 at `start`."""
+    if shutil.which("docker") is None:
+        return False, "docker not on PATH"
+    try:
+        result = subprocess.run(
+            ["docker", "info", "--format", "{{.ServerVersion}}"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return False, f"docker info failed: {exc}"
+    if result.returncode != 0:
+        return False, (result.stderr or "docker daemon unreachable").strip().splitlines()[-1]
+    return True, result.stdout.strip()
+
+
 def run_doctor(user_home: str) -> list[DoctorCheck]:
     root = Path(betterai_root(user_home))
+    daemon_ok, daemon_detail = docker_daemon_ok()
     checks = [
         _check(
             "docker",
             "docker on PATH",
             shutil.which("docker") is not None,
             fix_hint="install Docker Desktop: https://docs.docker.com/get-docker/",
+        ),
+        DoctorCheck(
+            id="docker-daemon",
+            label="docker daemon running",
+            ok=daemon_ok,
+            detail=daemon_detail,
+            fix_hint="" if daemon_ok else "start Docker Desktop (the daemon is not responding)",
         ),
         _check(
             "compose-file",

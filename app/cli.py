@@ -12,17 +12,18 @@ from __future__ import annotations
 import json
 import os
 import secrets
-import shutil
 import subprocess
-import time
+from collections.abc import Callable
 from pathlib import Path
 
 import typer
 
 from app.errors import BetterAIError, Errors
-from app.installer.adapters import client_status, install_client, uninstall_client
+from app.installer.adapters import CLIENT_NAMES, install_client
 from app.installer.bridge import write_bridge
 from app.installer.compose import render_compose
+from app.installer.env_file import read_env, write_env, write_private
+from app.installer.harness_ops import perform_harness
 from app.installer.hooks_scripts import write_hook_scripts
 from app.installer.install_env import betterai_root, install_env_values
 from app.installer.memory_provider import memory_provider_wiring
@@ -43,13 +44,24 @@ def perform_install(
     openrouter_key_file: str,
     run_client_exec: bool,
     prompt_improver_model: str = "",
+    on_step: Callable[[str], None] | None = None,
 ) -> str:
-    """Write the full install tree under <user_home>/.betterai."""
+    """Write the full install tree under <user_home>/.betterai.
+
+    `on_step` receives a short label before each phase so the CLI can echo
+    progress and the wizard can stream it (the ~8 phases otherwise look hung
+    on a slow machine)."""
+    step = on_step or (lambda _message: None)
     root = Path(betterai_root(user_home))
+    env_path = root / ".env"
+    existing = read_env(env_path) if env_path.exists() else None
+    step("writing directories")
     for subdir in _SUBDIRS:
         (root / subdir).mkdir(parents=True, exist_ok=True)
+    step("writing token and OpenRouter key")
     _write_token(root / "token")
     _copy_key_file(openrouter_key_file, root / "openrouter-key")
+    step("rendering .env")
     values = install_env_values(
         user_home,
         overrides={
@@ -58,13 +70,17 @@ def perform_install(
             "BETTERAI_EDIT_GRANULARITY": granularity,
             "BETTERAI_MEMORY_PROVIDER": memory_provider,
         },
+        existing=existing,
     )
-    _write_env(root, values)
-    _write_private(root / "docker-compose.yml", render_compose(user_home, memory_provider))
+    write_env(root, values)
+    step("rendering compose file")
+    write_private(root / "docker-compose.yml", render_compose(user_home, memory_provider))
     _make_memory_dirs(memory_provider, user_home)
+    step("writing hooks and stdio bridge")
     write_hook_scripts(user_home)
     write_bridge(user_home)
     for client in clients:
+        step(f"wiring client: {client}")
         install_client(client, user_home, run_client_exec=run_client_exec)
     return str(root)
 
@@ -84,7 +100,13 @@ def install(
         help="OpenRouter model for prompt expansion; empty reuses the judge model, 'off' disables",
     ),
 ) -> None:
-    """Write dirs, token, .env, compose, hooks, bridge, and client adapters."""
+    """Write dirs, token, .env, compose, hooks, bridge, and client adapters.
+
+    Install is a one-time step. Re-running it preserves the postgres password
+    and bearer token (so the existing data volume keeps working); to add or
+    re-wire clients use `betterai harness on`, not another install.
+    """
+    reinstall = (Path(betterai_root(_user_home())) / ".env").exists()
     root = _fail_loud(
         lambda: perform_install(
             _user_home(),
@@ -95,15 +117,26 @@ def install(
             openrouter_key_file=openrouter_key_file,
             run_client_exec=os.environ.get("BETTERAI_SKIP_CLIENT_EXEC") != "1",
             prompt_improver_model=prompt_improver_model,
+            on_step=lambda message: typer.echo(f"  … {message}"),
         )
     )
     typer.echo(f"betterai install: ready at {root}")
+    if reinstall:
+        typer.echo(
+            "existing install detected: postgres password and token preserved. "
+            "to (re)wire clients use `betterai harness on` — install is one-time."
+        )
     typer.echo("token: <root>/token (not printed); next: `betterai start`")
 
 
 @app.command()
 def start() -> None:
     """docker compose up -d --wait, then report /health."""
+    from app.doctor import docker_daemon_ok
+
+    daemon_ok, daemon_detail = docker_daemon_ok()
+    if not daemon_ok:
+        _print_exit(Errors.container_op_failed(f"docker daemon unreachable: {daemon_detail}"))
     compose_file = Path(betterai_root(_user_home())) / "docker-compose.yml"
     result = subprocess.run(
         ["docker", "compose", "-f", str(compose_file), "up", "-d", "--wait"], check=False
@@ -114,21 +147,27 @@ def start() -> None:
 
 
 @app.command()
+def stop() -> None:
+    """docker compose down: stop the local stack. Data volumes are kept."""
+    compose_file = Path(betterai_root(_user_home())) / "docker-compose.yml"
+    result = subprocess.run(
+        ["docker", "compose", "-f", str(compose_file), "down"], check=False
+    )
+    if result.returncode != 0:
+        _print_exit(Errors.container_op_failed("docker compose down exited non-zero"))
+    typer.echo("betterai stop: stack down (data kept; `betterai start` to resume)")
+
+
+@app.command()
 def harness(
     action: str = typer.Argument(..., help="on|off|status"),
     clients: str = typer.Option("claude,codex", "--clients"),
 ) -> None:
     """Toggle client wiring; sentinel blocks make off a clean revert."""
-    names = _parse_clients(clients)
-    if action not in ("on", "off", "status"):
-        typer.echo("betterai harness: expected on|off|status", err=True)
-        raise typer.Exit(2)
-    if action == "on":
-        write_hook_scripts(_user_home())
-        write_bridge(_user_home())
-    actions = {"on": lambda c: install_client(c, _user_home()), "off": lambda c: uninstall_client(c, _user_home()), "status": lambda c: client_status(c, _user_home())}
-    for name in names:
-        status = actions[action](name)
+    statuses = _fail_loud(
+        lambda: perform_harness(action, _parse_clients(clients), _user_home())
+    )
+    for status in statuses:
         typer.echo(f"{status.client}: {'on' if status.installed else 'off'} ({status.detail}) {status.path}")
 
 
@@ -158,6 +197,21 @@ def ui(
     from app.ui.server import run_ui
 
     _fail_loud(lambda: run_ui(_user_home(), port=port, open_browser=not no_open))
+
+
+@app.command()
+def setup(
+    session: str = typer.Option(
+        None, "--session", help="Existing wizard session id to reopen"
+    ),
+    no_open: bool = typer.Option(False, "--no-open", help="Print the URL without opening a browser"),
+) -> None:
+    """Open the interactive setup wizard (starts the local UI if needed)."""
+    from app.ui.server import open_or_run_setup
+
+    _fail_loud(
+        lambda: open_or_run_setup(_user_home(), session_id=session, open_browser=not no_open)
+    )
 
 
 @app.command()
@@ -226,10 +280,10 @@ def validate() -> None:
     corpus validates every artifact's frontmatter server-side).
     TODO(P8): dedicated /validate endpoint with per-file diagnostics."""
     result = _fail_loud(lambda: mcp_call(_user_home(), "list_skills", {}))
-    typer.echo(json.dumps({"validated": True, "inventory": result}))
+    typer.echo(json.dumps({"validated_via": "server corpus load", "inventory": result}))
 
 
-@app.command()
+@app.command(hidden=True)
 def check(file: str = typer.Argument(...)) -> None:
     _not_implemented("check", "deterministic corpus checks land with the eval harness")
 
@@ -258,7 +312,7 @@ def sync() -> None:
     typer.echo(json.dumps(result))
 
 
-@app.command("export-memories")
+@app.command("export-memories", hidden=True)
 def export_memories() -> None:
     # TODO(P6): emit the selected provider's format via the seam in
     # app/installer/memory_provider.py once the exporter lands.
@@ -331,8 +385,17 @@ def _user_home() -> str:
 
 
 def _parse_clients(raw: str) -> list[str]:
-    names = [item.strip() for item in raw.split(",") if item.strip() in ("claude", "codex", "generic")]
-    return names or ["claude", "codex"]
+    """Split and validate --clients; a typo is a loud error, never a silent
+    default (a swallowed `--clients cluade` used to wire the wrong set)."""
+    names = [item.strip() for item in raw.split(",") if item.strip()]
+    unknown = sorted(set(names) - set(CLIENT_NAMES))
+    if unknown:
+        raise Errors.config_invalid(
+            "clients", f"unknown clients {unknown}; allowed: {list(CLIENT_NAMES)}"
+        )
+    if not names:
+        raise Errors.config_invalid("clients", "at least one client is required")
+    return names
 
 
 def _write_token(path: Path) -> None:
@@ -345,20 +408,7 @@ def _copy_key_file(source: str, target: Path) -> None:
     source_path = Path(source).expanduser()
     if not source_path.is_file() or not source_path.read_text().strip():
         raise Errors.config_invalid("--openrouter-key-file", f"no readable key at {source}")
-    _write_private(target, source_path.read_text())
-
-
-def _write_env(root: Path, values: dict[str, str]) -> None:
-    env_path = root / ".env"
-    if env_path.exists():
-        shutil.copy2(env_path, root / f".env.bak.{int(time.time())}")
-    _write_private(env_path, "".join(f"{key}={value}\n" for key, value in values.items()))
-
-
-def _write_private(path: Path, body: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(body)
-    path.chmod(0o600)
+    write_private(target, source_path.read_text())
 
 
 def _make_memory_dirs(provider: str, user_home: str) -> None:
@@ -368,11 +418,19 @@ def _make_memory_dirs(provider: str, user_home: str) -> None:
 
 
 def _fail_loud(fn):
-    """One attempt; on typed failure print the envelope and exit 1."""
+    """One attempt; on typed failure print the envelope and exit 1. Any other
+    exception (OSError, etc.) is wrapped in a BAI-000 envelope instead of a bare
+    traceback -- operators match on codes, never stack frames."""
     try:
         return fn()
     except BetterAIError as exc:
         _print_exit(exc)
+    except Exception as exc:
+        typer.echo(
+            json.dumps({"error": "BAI-000", "message": f"unexpected {type(exc).__name__}: {exc}"}),
+            err=True,
+        )
+        raise typer.Exit(1) from exc
 
 
 def _print_exit(error: BetterAIError) -> None:

@@ -42,7 +42,10 @@ def _install_tree(home: Path) -> Path:
     return root
 
 
-def _patch_seams(monkeypatch, *, health_error=None):
+def _patch_seams(monkeypatch, *, health_error=None, daemon=(True, "27.0.0")):
+    # The daemon probe shells out to `docker info`; pin it so the suite is
+    # deterministic regardless of whether docker is running on the test host.
+    monkeypatch.setattr(doctor_module, "docker_daemon_ok", lambda: daemon)
     monkeypatch.setattr(
         doctor_module,
         "client_status",
@@ -71,6 +74,19 @@ def test_healthy_tree_has_zero_failures(tmp_path, monkeypatch):
     assert by_id["key-present"].ok
     assert by_id["server-health"].ok
     assert by_id["env"].label == ".env fresh"
+
+
+def test_docker_daemon_down_fails_with_start_hint(tmp_path, monkeypatch):
+    # arrange: healthy tree but the daemon is installed-yet-not-running
+    _install_tree(tmp_path)
+    _patch_seams(monkeypatch, daemon=(False, "Cannot connect to the Docker daemon"))
+
+    # act
+    by_id = {check.id: check for check in run_doctor(str(tmp_path))}
+
+    # assert: this is the common first-run failure and must be actionable
+    assert not by_id["docker-daemon"].ok
+    assert "Docker Desktop" in by_id["docker-daemon"].fix_hint
 
 
 def test_failures_carry_fix_hints(tmp_path, monkeypatch):

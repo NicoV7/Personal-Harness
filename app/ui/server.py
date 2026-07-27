@@ -19,6 +19,7 @@ from pathlib import Path
 from app.errors import BetterAIError, Errors
 from app.installer.install_env import MCP_PORT, SERVER_HOST, betterai_root
 from app.ui.local_api import local_routes
+from app.ui.setup_api import setup_routes, write_heartbeat
 
 PREFERRED_UI_PORT = 7788
 STATIC_DIR = Path(__file__).parent / "static"
@@ -67,12 +68,27 @@ def build_ui_app(user_home: str, upstream: str | None = None):
             media_type=response.headers.get("content-type"),
         )
 
+    async def on_betterai_error(request, exc):
+        return JSONResponse(exc.envelope(), status_code=exc.http_status)
+
+    async def on_unexpected(request, exc):
+        # Any non-typed error becomes a BAI-000 envelope so the browser shows a
+        # code and message, never Starlette's opaque "non-JSON response (500)".
+        return JSONResponse(
+            {"error": "BAI-000", "message": f"unexpected {type(exc).__name__}: {exc}"},
+            status_code=500,
+        )
+
     routes = [
         *local_routes(user_home),
+        *setup_routes(user_home),
         Route("/api/{path:path}", proxy, methods=["GET", "POST", "PUT", "DELETE"]),
         Mount("/", app=StaticFiles(directory=STATIC_DIR, html=True)),
     ]
-    return Starlette(routes=routes)
+    return Starlette(
+        routes=routes,
+        exception_handlers={BetterAIError: on_betterai_error, Exception: on_unexpected},
+    )
 
 
 def bind_ui_socket(port: int | None) -> socket.socket:
@@ -97,21 +113,60 @@ def bind_ui_socket(port: int | None) -> socket.socket:
     return sock
 
 
-def run_ui(user_home: str, *, port: int | None = None, open_browser: bool = True) -> None:
+def run_ui(
+    user_home: str,
+    *,
+    port: int | None = None,
+    open_browser: bool = True,
+    initial_path: str = "",
+) -> None:
     import uvicorn
 
     from app.mcp_client import server_get
 
     sock = bind_ui_socket(port)
-    url = f"http://127.0.0.1:{sock.getsockname()[1]}"
+    bound_port = sock.getsockname()[1]
+    url = f"http://127.0.0.1:{bound_port}"
+    write_heartbeat(user_home, bound_port)
     try:
         server_get(user_home, "/health")
     except BetterAIError as exc:
         # The doctor panel is most useful when the stack is down, so a
         # dead server is a warning here, never an exit.
         print(f"warn: betterai server unreachable ({exc}); skills pages will fail until it is up")
-    print(f"BetterAI UI: {url}")
+    print(f"BetterAI UI: {url}{initial_path}")
     if open_browser:
-        webbrowser.open(url)
+        webbrowser.open(url + initial_path)
     config = uvicorn.Config(build_ui_app(user_home), log_level="warning")
     uvicorn.Server(config).run(sockets=[sock])
+
+
+def open_or_run_setup(
+    user_home: str, *, session_id: str | None = None, open_browser: bool = True
+) -> None:
+    """`betterai setup` entry: reuse a live UI server or start one.
+
+    A live server is detected via the heartbeat file + one /api/local/ping
+    probe (2s, no retries); anything short of a confirmed pong starts a
+    fresh server on a fresh port — bind_ui_socket picks a free one.
+    """
+    import json
+
+    import httpx
+
+    path = f"/#/setup/{session_id}" if session_id else "/#/setup"
+    heartbeat = Path(betterai_root(user_home)) / "ui" / "server.json"
+    if heartbeat.is_file():
+        try:
+            port = int(json.loads(heartbeat.read_text(encoding="utf-8"))["port"])
+            response = httpx.get(f"http://127.0.0.1:{port}/api/local/ping", timeout=2.0)
+            alive = response.json().get("service") == "betterai-ui"
+        except (OSError, ValueError, KeyError, httpx.HTTPError):
+            alive = False
+        if alive:
+            url = f"http://127.0.0.1:{port}{path}"
+            print(f"BetterAI setup: {url}")
+            if open_browser:
+                webbrowser.open(url)
+            return
+    run_ui(user_home, open_browser=open_browser, initial_path=path)

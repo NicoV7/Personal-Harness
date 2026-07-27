@@ -5,8 +5,9 @@ agent's context in real time — hybrid RAG over Redis, hard gates that
 make consultation deterministic, and a markdown corpus as the source of
 record.**
 
-Any MCP-speaking agent (Claude Code, Codex CLI, Cursor, Gemini CLI) gets
-the corpus for free. Personal toolkit: single user, local-first, no SaaS.
+First-class adapters ship for Claude Code and Codex CLI; any other
+MCP-speaking agent (Cursor, Gemini CLI, …) wires up through the `generic`
+MCP config. Personal toolkit: single user, local-first, no SaaS.
 
 > The original TypeScript implementation is deprecated and removed; it
 > lives in git history prior to the `feat/python-refocus` branch.
@@ -29,8 +30,12 @@ mutating tools denied until the skills are actually read
   (pass one aspect per sub-problem of your task); selection rule =
   `cosine similarity >= BETTERAI_SIMILARITY_THRESHOLD` AND keyword
   match; `top_k` is optional — omitted means read everything relevant.
-- **Tools** (5): `query_skills` · `get_skill` · `edit_skill` ·
-  `list_skills` · `start_container`.
+- **Tools** (16, see `app/mcp/registry.py`): corpus — `query_skills` ·
+  `get_skill` · `list_skills` · `add_skill` · `edit_skill` ·
+  `configure_skill` · `get_plan_skills` · `format_plan_skills`;
+  runtime — `start_container`; setup — `run_setup` · `setup_status` ·
+  `get_config` · `set_config` · `harness_on` · `harness_off` ·
+  `harness_status`.
 - **Gates** (4, hook-driven): skill read-gate, retrieval receipt, plan
   manifest (`## Files to touch` + `justify:` escape hatch), incremental
   edit budget (`BETTERAI_EDIT_GRANULARITY=function|file|none`).
@@ -40,13 +45,40 @@ mutating tools denied until the skills are actually read
 
 ## Install
 
+The interactive setup wizard is the primary path — it opens a local web
+page that detects what is already done, links out to the pages you need
+(Docker, OpenRouter keys), validates your key, runs the installer, and
+wires your agents, ending on the skills dashboard:
+
 ```bash
 git clone https://github.com/NicoV7/Personal-Harness.git && cd Personal-Harness
+uv tool install .
+betterai setup                    # opens the wizard (port 7788, or the next
+                                  # free port — the CLI prints the actual URL)
+```
+
+An agent can drive the same flow: the `run_setup` MCP tool opens the
+wizard, streams instructions into its chat panel, and pre-fills
+non-secret fields; `setup_status`, `get_config`/`set_config`, and
+`harness_on/off/status` cover status, configuration, and client wiring.
+Secrets are never passed through the agent — the key is pasted into the
+wizard directly.
+
+The CLI path still works:
+
+```bash
 ./install.sh                      # uv tool install + betterai install
 betterai start                    # compose up: betterai + redis:8.8 + pgvector
 betterai index                    # ingest the corpus
-betterai doctor
+betterai doctor                   # diagnose (docker daemon, ports, .env, health)
+betterai ui                       # open the local dashboard (skills, logs, doctor)
 ```
+
+`betterai install` is a one-time step: re-running it preserves the DB
+password and token. To add or re-wire clients later use `betterai harness
+on` (not another install). Teardown: `betterai harness off` → `betterai
+stop` (`compose down`, data kept) → `rm -rf ~/.betterai` →
+`uv tool uninstall betterai`.
 
 Requirements: Docker (compose v2), [uv](https://docs.astral.sh/uv/), an
 OpenRouter API key (written to `~/.betterai/openrouter-key`).

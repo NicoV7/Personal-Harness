@@ -7,16 +7,29 @@ import htm from "htm";
 import { SkillsPage } from "/pages/skills.js";
 import { LogsPage } from "/pages/logs.js";
 import { DoctorPage } from "/pages/doctor.js";
+import { SetupPage } from "/pages/setup.js";
 
 export const html = htm.bind(h);
 
+// Hash routes are #/<page> or #/<page>/<param> (e.g. #/setup/<session>).
+function parseHash() {
+  const parts = location.hash.replace(/^#\/?/, "").split("/");
+  return { page: parts[0] || "skills", param: parts.slice(1).join("/") || null };
+}
+
 export const state = {
-  page: location.hash.replace(/^#\/?/, "") || "skills",
+  page: parseHash().page,
+  pageParam: parseHash().param,
   stats: null,
   error: null, // last {error, message} envelope, shown as a banner
   skills: { rows: null, query: "", type: "", detail: null, tab: "rendered", raw: null, form: null, saving: false, notice: null },
   logs: { events: null, total: 0, eventType: "", session: "", expanded: {}, hookErrors: null },
   doctor: { report: null, running: false },
+  setup: {
+    session: null, detect: null, step: "welcome", busy: null, sse: null,
+    chat: [], dirty: {}, keyInput: "", lastSeq: 0, initFailed: false, sseDown: false,
+    answers: { judge_model: "", prompt_improver_model: "", granularity: "none", memory_provider: "none", clients: ["claude", "codex"] },
+  },
 };
 
 export function update(mutate) {
@@ -41,7 +54,7 @@ export function showError(envelope) {
   update((s) => { s.error = envelope; });
 }
 
-const PAGES = { skills: SkillsPage, logs: LogsPage, doctor: DoctorPage };
+const PAGES = { skills: SkillsPage, logs: LogsPage, doctor: DoctorPage, setup: SetupPage };
 
 function App() {
   const Page = PAGES[state.page] || SkillsPage;
@@ -81,7 +94,13 @@ function StatsStrip() {
 }
 
 window.addEventListener("hashchange", () => {
-  update((s) => { s.page = location.hash.replace(/^#\/?/, "") || "skills"; s.error = null; });
+  const { page, param } = parseHash();
+  // Leaving setup closes the wizard's SSE stream so it can't leak/multiply.
+  if (state.page === "setup" && page !== "setup" && state.setup.sse) {
+    state.setup.sse.close();
+    state.setup.sse = null;
+  }
+  update((s) => { s.page = page; s.pageParam = param; s.error = null; });
 });
 
 api("/api/local/stats").then((stats) => update((s) => { s.stats = stats; })).catch(() => {});
