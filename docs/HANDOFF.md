@@ -18,8 +18,9 @@
 ## Architecture (one paragraph)
 
 FastMCP Streamable-HTTP server (no stdio, ever) on 127.0.0.1:7777 with
-bearer auth; 5 MCP tools (`query_skills`, `get_skill`, `edit_skill`,
-`list_skills`, `start_container`); hooks are an ordered handler pipeline
+bearer auth; MCP tools (5 at the time of this handoff; 16 as of 0.8.0 —
+see `app/mcp/registry.py`, which adds the corpus-authoring and setup
+suites); hooks are an ordered handler pipeline
 (`app/hooks/{events,chain,state}.py`) driving 4 gates (skill read
 receipts, retrieval receipt, plan manifest with `## Files to touch` +
 `justify:` escape, incremental edit budget via

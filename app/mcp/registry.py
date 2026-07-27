@@ -23,16 +23,24 @@ from __future__ import annotations
 from app.hooks.chain import HookChain
 from app.hooks.events import PostToolUse, PreToolUse, SessionEnd, Stop, UserPromptSubmit
 
-# Tools, alphabetical. The surface is exactly these nine.
+# Tools, alphabetical. The surface is exactly these sixteen (the setup
+# suite joined in 0.8.0 — the sanctioned explicit-decision growth path).
 TOOL_MODULES = (
     "app.mcp.add_skill",
     "app.mcp.configure_skill",
     "app.mcp.edit_skill",
     "app.mcp.format_plan_skills",
+    "app.mcp.get_config",
     "app.mcp.get_plan_skills",
     "app.mcp.get_skill",
+    "app.mcp.harness_off",
+    "app.mcp.harness_on",
+    "app.mcp.harness_status",
     "app.mcp.list_skills",
     "app.mcp.query_skills",
+    "app.mcp.run_setup",
+    "app.mcp.set_config",
+    "app.mcp.setup_status",
     "app.mcp.start_container",
 )
 
@@ -47,6 +55,16 @@ BOOTSTRAP_TOOL_FRAGMENTS = (
     "format_plan_skills",
     "list_skills",
     "start_container",
+    # Setup suite: must work while the stack is half-broken, which is
+    # exactly when gates would otherwise deny. NOTE: "harness_on" does
+    # not substring-match harness_off/status — each needs its own entry.
+    "run_setup",
+    "setup_status",
+    "get_config",
+    "set_config",
+    "harness_on",
+    "harness_off",
+    "harness_status",
 )
 
 # Mutating client tools the receipt/manifest/budget gates apply to.

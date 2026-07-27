@@ -31,4 +31,4 @@ uv tool install --force --from "${REPO_DIR}" betterai
 echo "Running betterai install (writes ~/.betterai: token, .env, compose, hooks, adapters) ..."
 betterai install "$@"
 
-echo "Done. Next: 'betterai start' to bring up the stack, then 'betterai doctor'."
+echo "Done. Next: 'betterai start' to bring up the stack, 'betterai index' to ingest the corpus, then 'betterai doctor'."

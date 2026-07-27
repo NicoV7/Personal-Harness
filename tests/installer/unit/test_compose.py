@@ -35,6 +35,13 @@ def test_betterai_service_publishes_loopback_only_and_mounts_sock_readonly() -> 
     assert services["postgres"]["networks"] == ["betterai-internal"]
 
 
+def test_betterai_service_can_reach_host_ui_via_host_gateway() -> None:
+    # arrange / act
+    betterai = yaml.safe_load(render_compose(HOME, "none"))["services"]["betterai"]
+    # assert
+    assert betterai["extra_hosts"] == ["host.docker.internal:host-gateway"]
+
+
 def test_postgres_password_is_interpolated_from_env_not_literal() -> None:
     # arrange / act
     rendered = render_compose(HOME, "none")

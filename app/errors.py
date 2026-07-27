@@ -110,6 +110,16 @@ class SkillsSyncError(BetterAIError):
     http_status = 502
 
 
+class UiUnreachableError(BetterAIError):
+    code = "BAI-611"
+    http_status = 503
+
+
+class SetupSessionNotFoundError(BetterAIError):
+    code = "BAI-612"
+    http_status = 404
+
+
 class ReadGateError(BetterAIError):
     code = "BAI-700"
     http_status = 403
@@ -196,7 +206,10 @@ class Errors:
 
     @staticmethod
     def container_op_failed(detail: str) -> ContainerOpError:
-        return ContainerOpError(f"container operation failed: {detail}")
+        return ContainerOpError(
+            f"container operation failed: {detail}; run `betterai doctor` to "
+            "diagnose (docker daemon, port conflicts, stale .env)"
+        )
 
     @staticmethod
     def source_fetch_failed(url: str, detail: str) -> SourceFetchError:
@@ -213,6 +226,20 @@ class Errors:
     @staticmethod
     def skills_sync_failed(url: str, detail: str) -> SkillsSyncError:
         return SkillsSyncError(f"skills sync failed for {url}: {detail}")
+
+    @staticmethod
+    def ui_unreachable(detail: str, fallback_command: str) -> UiUnreachableError:
+        return UiUnreachableError(
+            f"local UI server unreachable ({detail}); run `{fallback_command}` "
+            "on the host instead — the host CLI performs the same action without the UI"
+        )
+
+    @staticmethod
+    def setup_session_not_found(session_id: str) -> SetupSessionNotFoundError:
+        return SetupSessionNotFoundError(
+            f"no setup session {session_id!r}; call run_setup without a "
+            "session_id to create one"
+        )
 
     @staticmethod
     def read_gate_denied(skill_ids: Sequence[str]) -> ReadGateError:

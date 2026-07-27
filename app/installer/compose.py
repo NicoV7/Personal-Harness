@@ -56,6 +56,11 @@ def _betterai_service(root: str) -> dict:
         "ports": [f"127.0.0.1:{MCP_PORT}:{MCP_PORT}"],
         "volumes": [f"{root}:/data:rw", f"{DOCKER_SOCK}:{DOCKER_SOCK}:ro"],
         "env_file": [".env"],
+        # Setup tools (run_setup, harness_*) reach the host UI server on
+        # loopback via this alias — same mechanism as the stdio bridge's
+        # --add-host. Docker Desktop resolves it natively; host-gateway
+        # covers Linux engines.
+        "extra_hosts": ["host.docker.internal:host-gateway"],
         "depends_on": {
             "redis": {"condition": "service_healthy"},
             "postgres": {"condition": "service_healthy"},

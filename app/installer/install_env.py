@@ -30,9 +30,9 @@ import secrets
 from pathlib import Path
 
 from app.errors import Errors
-from app.settings import REQUIRED_KEYS
+from app.settings import REQUIRED_KEYS, Settings
 
-BETTERAI_IMAGE = "ghcr.io/nicov7/personal-harness-py:0.6.0"
+BETTERAI_IMAGE = "ghcr.io/nicov7/personal-harness-py:0.8.0"
 SUPERGATEWAY_IMAGE = "supercorp/supergateway:3.4.3"
 REDIS_IMAGE = "redis:8.8"
 POSTGRES_IMAGE = "pgvector/pgvector:0.8.4-pg17-bookworm"
@@ -49,15 +49,24 @@ def betterai_root(home: str) -> str:
     return str(Path(home) / ".betterai")
 
 
-def install_env_values(home: str, overrides: dict | None = None) -> dict[str, str]:
+def install_env_values(
+    home: str, overrides: dict | None = None, *, existing: dict[str, str] | None = None
+) -> dict[str, str]:
     """Return the complete env mapping the installer writes to `.env`.
 
     Raises BAI-120 when a required key has no concrete value after
     overrides are applied (by construction that is only the judge model,
-    unless a caller override blanks something out).
+    unless a caller override blanks something out), and BAI-121 when an
+    override carries an invalid value (e.g. an unknown edit granularity) --
+    caught here so a bad `.env` never reaches container boot.
+
+    `existing` is the previously-written `.env` on a re-install: its postgres
+    password is reused so the running data volume (initialized with the first
+    password) still authenticates. Minting a fresh password would silently
+    break `betterai start`.
     """
     del home  # container paths are fixed; kept in the signature for the seam
-    password = secrets.token_urlsafe(24)
+    password = (existing or {}).get("BETTERAI_POSTGRES_PASSWORD") or secrets.token_urlsafe(24)
     values: dict[str, str] = {
         "BETTERAI_CORPUS_ROOT": CONTAINER_DATA,
         "BETTERAI_AUDIT_PATH": f"{CONTAINER_DATA}/audit/audit.jsonl",
@@ -102,4 +111,5 @@ def install_env_values(home: str, overrides: dict | None = None) -> dict[str, st
     missing = [key for key in REQUIRED_KEYS if not values.get(key)]
     if missing:
         raise Errors.config_missing(missing)
+    Settings.from_env(values)  # BAI-121 here beats an opaque BAI-606 at container boot
     return values

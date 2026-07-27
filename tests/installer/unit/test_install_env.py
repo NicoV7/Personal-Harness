@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import pytest
 
-from app.errors import ConfigMissingError
+from app.errors import ConfigInvalidError, ConfigMissingError
 from app.installer.install_env import install_env_values
 from app.settings import REQUIRED_KEYS
 
@@ -33,15 +33,33 @@ def test_generated_env_has_no_placeholder_values() -> None:
         assert hits == [], f"{key} looks like a placeholder: {value!r}"
 
 
-def test_postgres_password_is_generated_per_install_and_embedded_in_dsn() -> None:
+def test_postgres_password_is_generated_on_first_install_and_embedded_in_dsn() -> None:
     # arrange / act
-    first = install_env_values("/home/fixture", overrides=JUDGE_OVERRIDE)
-    second = install_env_values("/home/fixture", overrides=JUDGE_OVERRIDE)
+    values = install_env_values("/home/fixture", overrides=JUDGE_OVERRIDE)
     # assert
-    password = first["BETTERAI_POSTGRES_PASSWORD"]
+    password = values["BETTERAI_POSTGRES_PASSWORD"]
     assert len(password) >= 24
-    assert password in first["BETTERAI_POSTGRES_DSN"]
-    assert password != second["BETTERAI_POSTGRES_PASSWORD"]
+    assert password in values["BETTERAI_POSTGRES_DSN"]
+
+
+def test_reinstall_reuses_existing_postgres_password_so_data_volume_still_authenticates() -> None:
+    # arrange
+    first = install_env_values("/home/fixture", overrides=JUDGE_OVERRIDE)
+    # act: a re-install passes the prior .env as `existing`
+    second = install_env_values("/home/fixture", overrides=JUDGE_OVERRIDE, existing=first)
+    # assert: password (and derived DSN) are preserved, not rotated
+    assert second["BETTERAI_POSTGRES_PASSWORD"] == first["BETTERAI_POSTGRES_PASSWORD"]
+    assert second["BETTERAI_POSTGRES_PASSWORD"] in second["BETTERAI_POSTGRES_DSN"]
+
+
+def test_invalid_granularity_fails_loud_at_install_not_at_container_boot() -> None:
+    # arrange
+    overrides = dict(JUDGE_OVERRIDE)
+    overrides["BETTERAI_EDIT_GRANULARITY"] = "aggresive"  # typo for "aggressive"
+    # act / assert
+    with pytest.raises(ConfigInvalidError) as excinfo:
+        install_env_values("/home/fixture", overrides=overrides)
+    assert "BETTERAI_EDIT_GRANULARITY" in str(excinfo.value)
 
 
 def test_missing_judge_model_fails_loud_instead_of_guessing() -> None:

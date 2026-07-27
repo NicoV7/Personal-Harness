@@ -45,6 +45,9 @@ AUTO_ALLOWED_TOOLS = (
     "mcp__betterai__get_plan_skills",
     "mcp__betterai__format_plan_skills",
     "mcp__betterai__list_skills",
+    "mcp__betterai__setup_status",
+    "mcp__betterai__get_config",
+    "mcp__betterai__harness_status",
 )
 from app.installer.instructions import ALWAYS_CONSULT_INSTRUCTIONS
 
