@@ -16,6 +16,7 @@ from app.corpus.router import glob_to_regex
 from app.corpus.schema import AppliesWhen, Artifact
 from app.deps import CallMeta, Deps, ProgressFn
 from app.mcp.query_skills.schema import MAX_TOP_K, QueryContext, QuerySkillsInput
+from app.retrieval.match_log import match_records, retrieval_inputs
 
 NAME = "query_skills"
 DESCRIPTION = (
@@ -59,6 +60,19 @@ async def handle(
             "forced": [row["id"] for row in rows if row["reason"] == "forced"],
             "overridden_global_ids": overridden,
             "match": match,
+            # match logging: score components from the scored artifacts (not
+            # `rows`, which have dropped text/vector) + the full input block.
+            "matches": match_records(scored),
+            "inputs": retrieval_inputs(
+                query=input.context.intent or "",
+                aspects=input.aspects,
+                file_paths=input.context.file_paths,
+                symbols=input.context.symbols,
+                domain=input.domain,
+                artifact_type=input.artifact_type,
+                top_k=top_k,
+                threshold=deps.settings.similarity_threshold,
+            ),
         },
         meta,
     )

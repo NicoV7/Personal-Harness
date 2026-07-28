@@ -31,6 +31,17 @@ class ScoredArtifact:
     score: float
     reason: str = "hybrid"
     provenance: str | None = None
+    # The two hybrid legs behind `score`, carried through for match logging
+    # (app/retrieval/match_log.py); None when the hit dict never yielded them.
+    text_score: float | None = None
+    vector_similarity: float | None = None
+
+
+def _score_field(hit: dict, key: str) -> float | None:
+    # redisvl yields the leg scores as strings; coerce so the audit log
+    # stays numeric, and keep None (absence) distinct from 0.0 (scored zero).
+    raw = hit.get(key)
+    return float(raw) if raw is not None else None
 
 
 class Retrieval:
@@ -77,6 +88,8 @@ class Retrieval:
                 score=hit_score(hit),
                 reason="hybrid",
                 provenance=hit.get("matched_query"),
+                text_score=_score_field(hit, "text_score"),
+                vector_similarity=_score_field(hit, "vector_similarity"),
             )
             for hit in hits
         ]

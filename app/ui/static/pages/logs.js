@@ -64,13 +64,54 @@ function SessionGroup([sessionId, events]) {
 function EventRow(event) {
   const key = `${event.ts}:${event.tool_call_id}`;
   const expanded = state.logs.expanded[key];
+  const p = event.payload || {};
   return html`
     <tr class="event ${event.event_type}" onclick=${() => update((st) => { st.logs.expanded[key] = !expanded; })}>
       <td class="ts">${fmtTs(event.ts)}</td>
       <td><span class="tag ${event.event_type === "gate_denial" ? "warn" : ""}">${event.event_type}</span></td>
       <td>${summary(event)}</td>
     </tr>
-    ${expanded && html`<tr><td colspan="3"><pre>${JSON.stringify(event.payload, null, 2)}</pre></td></tr>`}`;
+    ${expanded && html`<tr><td colspan="3">
+      ${p.inputs && InputsLine(p.inputs)}
+      ${p.matches && p.matches.length > 0 && MatchTable(p.matches)}
+      <pre>${JSON.stringify(event.payload, null, 2)}</pre>
+    </td></tr>`}`;
+}
+
+// RAG match logging: the per-match score components (how each skill matched)
+// and a one-line inputs summary (what drove retrieval), above the raw payload.
+function MatchTable(matches) {
+  return html`
+    <table class="events matches">
+      <thead><tr>
+        <th>id</th><th>hybrid</th><th>text</th><th>vector</th><th>provenance</th><th>forced</th>
+      </tr></thead>
+      <tbody>
+        ${matches.map((m) => html`<tr>
+          <td><code>${m.id}</code></td>
+          <td>${fmtScore(m.hybrid)}</td>
+          <td>${fmtScore(m.text)}</td>
+          <td>${fmtScore(m.vector)}</td>
+          <td class="muted">${m.provenance || ""}</td>
+          <td>${m.forced ? "✓" : ""}</td>
+        </tr>`)}
+      </tbody>
+    </table>`;
+}
+
+function InputsLine(inputs) {
+  const q = (inputs.query || "").slice(0, 120);
+  const counts = [
+    inputs.aspects?.length ? `${inputs.aspects.length} aspects` : null,
+    inputs.file_paths?.length ? `${inputs.file_paths.length} paths` : null,
+    inputs.symbols?.length ? `${inputs.symbols.length} symbols` : null,
+    inputs.threshold != null ? `threshold ${inputs.threshold}` : null,
+  ].filter(Boolean).join(" · ");
+  return html`<p class="muted inputs">inputs: "${q}"${counts ? ` — ${counts}` : ""}</p>`;
+}
+
+function fmtScore(v) {
+  return (v === null || v === undefined) ? "—" : Number(v).toFixed(3);
 }
 
 // One human line per event type; the expanded row shows the raw payload.
@@ -80,8 +121,8 @@ function summary(event) {
     case "retrieve": return `"${(p.intent || "").slice(0, 90)}" → ${(p.returned || []).length} results`;
     case "skill_read": return p.id;
     case "gate_denial": return `${p.gate}: ${p.denied_tool} on ${p.denied_path || "?"} — ${p.reason || ""}`.slice(0, 140);
-    case "prompt_serve": return `${p.served ?? "?"} served${p.plan_path ? ` (plan ${p.plan_path.split("/").pop()})` : ""}`;
-    case "plan_serve": return `${(p.served || []).length} skills for ${String(p.plan_path || "").split("/").pop()}${p.cache_hit ? " (cache hit)" : ""}`;
+    case "prompt_serve": return `${p.served ?? "?"} served${p.matches ? `, ${p.matches.length} matched` : ""}${p.plan_path ? ` (plan ${p.plan_path.split("/").pop()})` : ""}`;
+    case "plan_serve": return `${(p.served || []).length} skills for ${String(p.plan_path || "").split("/").pop()}${p.matches ? `, ${p.matches.length} matched` : ""}${p.cache_hit ? " (cache hit)" : ""}`;
     case "reindex": return `indexed ${p.indexed ?? "?"}`;
     default: return JSON.stringify(p).slice(0, 120);
   }
