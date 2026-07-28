@@ -13,6 +13,7 @@ fallback).
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Any
 
 from starlette.requests import Request
@@ -30,6 +31,7 @@ from app.mcp.plan_manifest_gate.parser import parse_files_to_touch
 from app.mcp.read_gate import store as read_store
 from app.mcp.retrieval_receipt_gate import store as receipt_store
 from app.retrieval.expand import Expansion, expand_prompt, expansion_enabled
+from app.retrieval.match_log import match_records, retrieval_inputs
 from app.settings import CommentPolicy, parse_comment_policy
 
 # The forced skill that only applies while an edit budget is active
@@ -48,6 +50,18 @@ PLAN_ASPECT_BATCH = 8
 PLAN_SECTION_CHARS = 240
 
 
+@dataclass(frozen=True)
+class ServeResult:
+    """What a serve path (fresh retrieval or plan-cache replay) produced:
+    the capped artifacts + warning the response needs, plus the match
+    records and inputs the prompt_serve audit line folds in for logging."""
+
+    artifacts: list
+    warning: str | None
+    matches: list[dict]
+    inputs: dict
+
+
 def hook_routes(deps: Deps) -> list[Route]:
     chain = registry.build_chain()
 
@@ -62,9 +76,8 @@ def hook_routes(deps: Deps) -> list[Route]:
         # cache (zero embedding calls) and fall back to fresh retrieval
         # when no plan is active or the cache entry is gone.
         cached = _plan_cache_serve(deps, session_id)
-        artifacts, warning = (
-            cached if cached is not None else await _retrieve_required(deps, prompt)
-        )
+        result = cached if cached is not None else await _retrieve_required(deps, prompt)
+        artifacts, warning = result.artifacts, result.warning
         required = [artifact.id for artifact in artifacts]
         served = artifacts if warning is None else []
         if session_id:
@@ -81,6 +94,10 @@ def hook_routes(deps: Deps) -> list[Route]:
                 "required": required,
                 "served": len(served),
                 "warning": bool(warning),
+                # match logging: HOW skills matched + WHAT drove retrieval,
+                # from the same serve path (fresh or plan-cache replay).
+                "matches": result.matches,
+                "inputs": result.inputs,
             }
             if cached is not None:
                 serve_payload["plan_path"] = plan_cache.active_plan(deps.store, session_id)
@@ -186,9 +203,7 @@ def _stop_payload(decision: HookDecision) -> dict:
     return {}
 
 
-def _plan_cache_serve(
-    deps: Deps, session_id: str | None
-) -> tuple[list, str | None] | None:
+def _plan_cache_serve(deps: Deps, session_id: str | None) -> ServeResult | None:
     """Plan-scoped serve: once a plan is captured for this session, prompt
     turns are served from the plan cache with ZERO embedding calls. None
     falls back to fresh retrieval — no plan active, entry evicted/lost on
@@ -206,11 +221,25 @@ def _plan_cache_serve(
     forced, forced_warning = _forced_artifacts(deps)
     ranked = sorted(entry.matches.values(), key=lambda match: match.score, reverse=True)
     artifacts = [match.artifact for match in ranked]
-    return _cap_required(forced, artifacts, deps.settings.required_reads_max), forced_warning
+    return ServeResult(
+        artifacts=_cap_required(forced, artifacts, deps.settings.required_reads_max),
+        warning=forced_warning,
+        # Replay carries fused score + provenance; the text/vector legs were
+        # never cached (PlanSkillMatch keeps only .score), so they log None.
+        matches=match_records(ranked),
+        inputs=retrieval_inputs(
+            query=plan_path,
+            aspects=None,
+            file_paths=None,
+            symbols=None,
+            threshold=deps.settings.similarity_threshold,
+        ),
+    )
 
 
-async def _retrieve_required(deps: Deps, prompt: str) -> tuple[list, str | None]:
-    """Server-side retrieval: (capped required artifacts, warning).
+async def _retrieve_required(deps: Deps, prompt: str) -> ServeResult:
+    """Server-side retrieval: capped required artifacts + warning, plus the
+    match records and inputs for logging.
 
     Forced artifacts lead, scored ones follow, truncated to
     required_reads_max — the cap bounds both the receipts and the served
@@ -218,10 +247,18 @@ async def _retrieve_required(deps: Deps, prompt: str) -> tuple[list, str | None]
     into additionalContext) but must not 500 the hook; on failure the
     caller RELEASES gating for the turn (receipt without requirements) —
     MCP-side receipts cannot reach the hook session id, so an armed gate
-    with no in-turn remedy is a deadlock, not a guardrail.
+    with no in-turn remedy is a deadlock, not a guardrail. The inputs block
+    is logged on BOTH paths so a failed retrieval still records what it tried.
     """
     forced_artifacts, forced_warning = _forced_artifacts(deps)
     expansion, expansion_warning = _expand(deps, prompt)
+    inputs = retrieval_inputs(
+        query=prompt,
+        aspects=expansion.aspects or None,
+        file_paths=expansion.file_paths or None,
+        symbols=expansion.symbols or None,
+        threshold=deps.settings.similarity_threshold,
+    )
     try:
         results = await deps.pipeline.query(
             intent=prompt,
@@ -237,10 +274,20 @@ async def _retrieve_required(deps: Deps, prompt: str) -> tuple[list, str | None]
             forced_warning,
             expansion_warning,
         )
-        return _cap_required(forced_artifacts, [], deps.settings.required_reads_max), warning
+        return ServeResult(
+            _cap_required(forced_artifacts, [], deps.settings.required_reads_max),
+            warning,
+            [],
+            inputs,
+        )
     scored = [getattr(result, "artifact", result) for result in results]
     required = _cap_required(forced_artifacts, scored, deps.settings.required_reads_max)
-    return required, _join_warnings(forced_warning, expansion_warning)
+    return ServeResult(
+        required,
+        _join_warnings(forced_warning, expansion_warning),
+        match_records(results),
+        inputs,
+    )
 
 
 def _cap_required(forced: list, scored: list, limit: int) -> list:
@@ -331,6 +378,16 @@ async def _surface_plan_skills(deps: Deps, event: PostToolUse) -> str | None:
             "served": ids,
             "provenance": {match.artifact.id: match.provenance for match in served},
             "cache_hit": False,
+            # match logging: score components from `best` (every plan match,
+            # before dedup to only-new) + the plan-section inputs that drove it.
+            "matches": match_records(best),
+            "inputs": retrieval_inputs(
+                query=intent,
+                aspects=list(aspect_headings),
+                file_paths=file_paths,
+                symbols=None,
+                threshold=deps.settings.similarity_threshold,
+            ),
         },
         CallMeta(
             agent_session_id=event.session_id,
