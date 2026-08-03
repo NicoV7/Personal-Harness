@@ -45,7 +45,7 @@ def build_settings(**overrides) -> Settings:
         read_gate="on",
         receipt_gate="on",
         required_reads_max=5,
-        skills_repo_url="off",
+        skill_sources=(),
         skills_sync_ttl=3600,
     )
     values.update(overrides)

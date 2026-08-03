@@ -17,7 +17,6 @@ from __future__ import annotations
 import yaml
 
 from app.installer.install_env import (
-    BETTERAI_IMAGE,
     DOCKER_SOCK,
     MCP_PORT,
     POSTGRES_IMAGE,
@@ -51,7 +50,9 @@ def _betterai_service(root: str) -> dict:
     # docker.sock is mounted read-only so start_container can drive
     # compose for this file only -- documented tradeoff (plan, Risks).
     return {
-        "image": BETTERAI_IMAGE,
+        # Interpolated by docker compose from <root>/.env (same mechanism as the
+        # postgres password), so the image ref lives in one place: the `.env`.
+        "image": "${BETTERAI_IMAGE}",
         "networks": [EDGE_NETWORK, INTERNAL_NETWORK],
         "ports": [f"127.0.0.1:{MCP_PORT}:{MCP_PORT}"],
         "volumes": [f"{root}:/data:rw", f"{DOCKER_SOCK}:{DOCKER_SOCK}:ro"],

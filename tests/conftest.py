@@ -164,7 +164,8 @@ def full_env(tmp_path: Path, corpus_root: Path) -> dict[str, str]:
         "BETTERAI_READ_GATE": "on",
         "BETTERAI_RECEIPT_GATE": "on",
         "BETTERAI_REQUIRED_READS_MAX": "5",
-        "BETTERAI_SKILLS_REPO_URL": "off",
+        "BETTERAI_IMAGE": "ghcr.io/betterai/harness:test",
+        "BETTERAI_SKILL_SOURCES": "[]",
         "BETTERAI_SKILLS_SYNC_TTL": "3600",
     }
 

@@ -52,6 +52,14 @@ def test_postgres_password_is_interpolated_from_env_not_literal() -> None:
     assert yaml.safe_load(rendered)["services"]["redis"]["image"] == "redis:8.8"
 
 
+def test_betterai_image_is_interpolated_from_env_not_baked_literal() -> None:
+    # arrange / act
+    betterai = yaml.safe_load(render_compose(HOME, "none"))["services"]["betterai"]
+    # assert: the image ref lives only in .env, so an --image override at install
+    # time is honored without re-rendering compose.
+    assert betterai["image"] == "${BETTERAI_IMAGE}"
+
+
 def test_basic_memory_variant_adds_a_fourth_service_on_8010() -> None:
     # arrange / act
     services = yaml.safe_load(render_compose(HOME, "basic-memory"))["services"]

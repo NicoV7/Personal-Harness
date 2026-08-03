@@ -25,7 +25,7 @@ def test_sync_route_returns_summary(tmp_path):
     # assert
     assert response.status_code == 200
     assert response.json()["status"] == "ok"
-    assert response.json()["written"] == 1
+    assert response.json()["sources"]["default"]["written"] == 1
 
 
 def test_sync_route_returns_typed_envelope_on_failure(tmp_path):

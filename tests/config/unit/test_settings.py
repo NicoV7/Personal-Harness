@@ -32,7 +32,7 @@ FULL_ENV = {
     "BETTERAI_READ_GATE": "on",
     "BETTERAI_RECEIPT_GATE": "on",
     "BETTERAI_REQUIRED_READS_MAX": "5",
-    "BETTERAI_SKILLS_REPO_URL": "https://github.test/nicov7/betterai-skills",
+    "BETTERAI_SKILL_SOURCES": "[]",
     "BETTERAI_SKILLS_SYNC_TTL": "3600",
 }
 
@@ -98,24 +98,42 @@ class TestFromEnv:
         with pytest.raises(ConfigInvalidError):
             Settings.from_env(env)
 
-    def test_skills_repo_url_rejects_non_https(self):
+    def test_skill_sources_rejects_malformed_json(self):
         # arrange
         env = dict(FULL_ENV)
-        env["BETTERAI_SKILLS_REPO_URL"] = "git@github.test:owner/repo.git"
+        env["BETTERAI_SKILL_SOURCES"] = "not-json"
         # act
         with pytest.raises(ConfigInvalidError) as excinfo:
             Settings.from_env(env)
         # assert
-        assert "BETTERAI_SKILLS_REPO_URL" in str(excinfo.value)
+        assert "BETTERAI_SKILL_SOURCES" in str(excinfo.value)
 
-    def test_skills_repo_url_off_disables_sync(self):
+    def test_empty_skill_sources_means_builtins_only(self):
         # arrange
         env = dict(FULL_ENV)
-        env["BETTERAI_SKILLS_REPO_URL"] = "off"
+        env["BETTERAI_SKILL_SOURCES"] = "[]"
         # act
         settings = Settings.from_env(env)
         # assert
-        assert settings.skills_repo_url == "off"
+        assert settings.skill_sources == ()
+
+    def test_skill_sources_parses_github_pack_in_precedence_order(self):
+        # arrange
+        env = dict(FULL_ENV)
+        env["BETTERAI_SKILL_SOURCES"] = (
+            '[{"id": "default", "type": "github", "repo": "owner/repo", "ref": "main"}]'
+        )
+        # act
+        settings = Settings.from_env(env)
+        # assert
+        assert len(settings.skill_sources) == 1
+        source = settings.skill_sources[0]
+        assert (source.id, source.type, source.location, source.ref) == (
+            "default",
+            "github",
+            "owner/repo",
+            "main",
+        )
 
     def test_allowed_hosts_parses_comma_list(self):
         # arrange

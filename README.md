@@ -64,9 +64,12 @@ non-secret fields; `setup_status`, `get_config`/`set_config`, and
 Secrets are never passed through the agent — the key is pasted into the
 wizard directly.
 
-The CLI path still works:
+The CLI path still works. The only required input is your OpenRouter API
+key — set it in the environment and the installer needs no prompts or flags
+(the judge model and everything else default):
 
 ```bash
+export BETTERAI_OPENROUTER_API_KEY=sk-or-...   # the one required secret
 ./install.sh                      # uv tool install + betterai install
 betterai start                    # compose up: betterai + redis:8.8 + pgvector
 betterai index                    # ingest the corpus

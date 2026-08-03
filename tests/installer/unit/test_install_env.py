@@ -4,10 +4,13 @@ emit a placeholder."""
 
 from __future__ import annotations
 
+import json
+from importlib.metadata import version
+
 import pytest
 
 from app.errors import ConfigInvalidError, ConfigMissingError
-from app.installer.install_env import install_env_values
+from app.installer.install_env import DEFAULT_IMAGE_REPO, default_image, install_env_values
 from app.settings import REQUIRED_KEYS
 
 JUDGE_OVERRIDE = {"BETTERAI_OPENROUTER_AGENT_MODEL": "vendor/test-judge-model"}
@@ -79,3 +82,43 @@ def test_cli_overrides_win_over_generated_values() -> None:
     # assert
     assert values["BETTERAI_EDIT_GRANULARITY"] == "function"
     assert values["BETTERAI_MEMORY_PROVIDER"] == "basic-memory"
+
+
+def test_default_image_tag_tracks_the_installed_engine_version() -> None:
+    # arrange / act
+    values = install_env_values("/home/fixture", overrides=JUDGE_OVERRIDE)
+    # assert: the baked image is the published repo tagged with the package
+    # version -- no duplicated literal that can drift from pyproject.
+    assert values["BETTERAI_IMAGE"] == default_image()
+    assert values["BETTERAI_IMAGE"] == f"{DEFAULT_IMAGE_REPO}:{version('betterai')}"
+
+
+def test_image_override_wins_so_installs_can_target_any_registry() -> None:
+    # arrange
+    overrides = dict(JUDGE_OVERRIDE)
+    overrides["BETTERAI_IMAGE"] = "ghcr.io/me/harness:dev"
+    # act
+    values = install_env_values("/home/fixture", overrides=overrides)
+    # assert
+    assert values["BETTERAI_IMAGE"] == "ghcr.io/me/harness:dev"
+
+
+def test_default_skills_pack_repo_and_ref_are_configurable() -> None:
+    # arrange / act
+    values = install_env_values(
+        "/home/fixture",
+        overrides=JUDGE_OVERRIDE,
+        with_default_skills=True,
+        default_skills_repo="me/skills",
+        default_skills_ref="v2",
+    )
+    # assert: the opt-in pack points at the configured repo, not a pinned owner.
+    sources = json.loads(values["BETTERAI_SKILL_SOURCES"])
+    assert sources == [{"id": "default", "type": "github", "repo": "me/skills", "ref": "v2"}]
+
+
+def test_default_skills_absent_means_empty_sources() -> None:
+    # arrange / act
+    values = install_env_values("/home/fixture", overrides=JUDGE_OVERRIDE)
+    # assert
+    assert values["BETTERAI_SKILL_SOURCES"] == "[]"
