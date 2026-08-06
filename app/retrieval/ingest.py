@@ -18,12 +18,17 @@ artifacts.
 from __future__ import annotations
 
 import hashlib
+import os
 from pathlib import Path
 
 import redis.exceptions
 from redisvl.index import SearchIndex
 from redisvl.redis.utils import array_to_buffer
-from redisvl.utils.vectorize import OpenAITextVectorizer
+from redisvl.utils.vectorize import (
+    BaseVectorizer,
+    CustomTextVectorizer,
+    OpenAITextVectorizer,
+)
 
 from app.corpus.schema import Artifact
 from app.errors import Errors
@@ -64,21 +69,51 @@ def index_schema(dim: int) -> dict:
     }
 
 
-def make_vectorizer(settings: Settings) -> OpenAITextVectorizer:
+def make_vectorizer(settings: Settings) -> BaseVectorizer:
+    """The one embedding seam for ingest AND search. `local` embeds in-process
+    (fastembed, no external API); `openai` calls an OpenAI-compatible endpoint.
+    Built lazily (callers invoke it per operation), so the model spins up on
+    demand -- redisvl/fastembed probe/load at construction, hence the guard."""
+    try:
+        if settings.embedding_provider == "local":
+            return _local_vectorizer(settings)
+        return _openai_vectorizer(settings)
+    except Exception as exc:  # provider/model load or probe failure
+        raise Errors.embedding_provider(str(exc)) from exc
+
+
+def _openai_vectorizer(settings: Settings) -> OpenAITextVectorizer:
     key_path = Path(settings.openrouter_api_key_file)
-    if not key_path.exists():
-        raise Errors.token_missing(str(key_path))
-    key = key_path.read_text().strip()
+    key = key_path.read_text().strip() if key_path.exists() else ""
     if not key:
         raise Errors.token_missing(str(key_path))
-    try:
-        return OpenAITextVectorizer(
-            model=settings.openrouter_embedding_model,
-            api_config={"api_key": key, "base_url": settings.openrouter_base_url},
-            dtype=VECTOR_DTYPE,
-        )
-    except Exception as exc:  # redisvl probes the provider at construction
-        raise Errors.embedding_provider(str(exc)) from exc
+    return OpenAITextVectorizer(
+        model=settings.embedding_model,
+        api_config={"api_key": key, "base_url": settings.openrouter_base_url},
+        dtype=VECTOR_DTYPE,
+    )
+
+
+def _local_vectorizer(settings: Settings) -> CustomTextVectorizer:
+    from fastembed import TextEmbedding
+
+    # cache_dir=None lets fastembed use its default; the container pins it to the
+    # mounted /data/models volume via FASTEMBED_CACHE_PATH so the download persists.
+    model = TextEmbedding(
+        model_name=settings.embedding_model, cache_dir=os.environ.get("FASTEMBED_CACHE_PATH")
+    )
+
+    def embed_many(texts: list[str], **_kwargs) -> list[list[float]]:
+        # parallel=1: single-process. fastembed's default forks a worker per core,
+        # each loading the full model (~440MB) -- for a small corpus that is GBs of
+        # RAM and minutes of fork/serialize overhead, not speed.
+        return [vector.tolist() for vector in model.embed(list(texts), parallel=1)]
+
+    return CustomTextVectorizer(
+        embed=lambda text, **_kwargs: embed_many([text])[0],
+        embed_many=embed_many,
+        dtype=VECTOR_DTYPE,
+    )
 
 
 def make_index(settings: Settings) -> SearchIndex:
@@ -129,12 +164,13 @@ def content_hash(artifact: Artifact) -> str:
 def ingest(
     artifacts: list[Artifact],
     *,
-    vectorizer: OpenAITextVectorizer,
+    vectorizer: BaseVectorizer,
     index: SearchIndex,
     settings: Settings,
+    rebuild: bool = False,
 ) -> dict:
     batch = [a for a in artifacts if a.artifact_type in INDEXED_ARTIFACT_TYPES]
-    model = settings.openrouter_embedding_model
+    model = settings.embedding_model
     conn = pg.connect(settings.postgres_dsn)
     try:
         pg.ensure_schema(conn)
@@ -143,7 +179,7 @@ def ingest(
             pg.upsert_artifact(conn, artifact, embeddings[artifact.id], model)
     finally:
         conn.close()
-    _load_redis(index, batch, embeddings)
+    _load_redis(index, batch, embeddings, rebuild=rebuild)
     return {"indexed": len(fresh), "skipped": len(batch) - len(fresh), "total": len(batch)}
 
 
@@ -175,7 +211,9 @@ def embed_many(vectorizer, texts: list[str], dim: int) -> list[list[float]]:
     return [[float(value) for value in vector] for vector in vectors]
 
 
-def _load_redis(index: SearchIndex, batch: list[Artifact], embeddings: dict) -> None:
+def _load_redis(
+    index: SearchIndex, batch: list[Artifact], embeddings: dict, *, rebuild: bool = False
+) -> None:
     records = [
         {
             "id": artifact.id,
@@ -193,7 +231,12 @@ def _load_redis(index: SearchIndex, batch: list[Artifact], embeddings: dict) -> 
         for artifact in batch
     ]
     try:
-        if not index.exists():
+        if rebuild and index.exists():
+            # Full reindex: drop + recreate so a changed embedding dimension (e.g.
+            # after switching BETTERAI_EMBEDDING_PROVIDER) rebuilds the schema
+            # instead of failing to load new-dim vectors into the old index.
+            index.create(overwrite=True, drop=True)
+        elif not index.exists():
             index.create()
         if records:
             index.load(records, id_field="id")

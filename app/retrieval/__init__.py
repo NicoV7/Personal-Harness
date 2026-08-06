@@ -12,6 +12,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from redisvl.utils.vectorize import BaseVectorizer
+
 from app.corpus.schema import Artifact
 from app.errors import Errors
 from app.retrieval.ingest import INDEXED_ARTIFACT_TYPES, ingest, make_index, make_vectorizer
@@ -51,11 +53,11 @@ class Retrieval:
         # (redisvl validates the key with a live call). Boot must survive
         # a provider outage — the probe happens on first use and surfaces
         # as typed BAI-604 per query/index instead of a boot crash-loop.
-        self._vectorizer: OpenAITextVectorizer | None = None
+        self._vectorizer: BaseVectorizer | None = None
         self._index = make_index(settings)
         self._artifacts: dict[str, Artifact] = {}
 
-    def _get_vectorizer(self) -> OpenAITextVectorizer:
+    def _get_vectorizer(self) -> BaseVectorizer:
         if self._vectorizer is None:
             self._vectorizer = make_vectorizer(self._settings)
         return self._vectorizer
@@ -104,8 +106,14 @@ class Retrieval:
         return results
 
     async def index_corpus(self, artifacts: list[Artifact]) -> dict:
+        # rebuild=True: a full reindex recreates the index so a provider/dim switch
+        # takes effect (the old-dim index would otherwise reject the new vectors).
         summary = ingest(
-            artifacts, vectorizer=self._get_vectorizer(), index=self._index, settings=self._settings
+            artifacts,
+            vectorizer=self._get_vectorizer(),
+            index=self._index,
+            settings=self._settings,
+            rebuild=True,
         )
         self._remember(artifacts)
         return summary

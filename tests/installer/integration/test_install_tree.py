@@ -73,6 +73,39 @@ def test_reinstall_backs_up_env_and_keeps_token(tmp_path: Path) -> None:
     assert "BETTERAI_EDIT_GRANULARITY=none" in (root / ".env").read_text()
 
 
+def test_env_file_is_the_config_surface_and_internals_stay_forced(tmp_path: Path) -> None:
+    # arrange: a user .env supplies the key + tunables (port, model) and tries to
+    # move a forced internal off the /data mount
+    env_file = tmp_path / "user.env"
+    env_file.write_text(
+        "BETTERAI_OPENROUTER_API_KEY=from-env-file\n"
+        "BETTERAI_MCP_PORT=9001\n"
+        "BETTERAI_OPENROUTER_AGENT_MODEL=vendor/from-file\n"
+        "BETTERAI_CORPUS_ROOT=/hack\n"
+    )
+    # act: no key_file / judge_model flags — config comes entirely from the file
+    root = Path(
+        perform_install(
+            str(tmp_path), clients=["generic"], run_client_exec=False, env_file=str(env_file)
+        )
+    )
+    # assert
+    env_lines = (root / ".env").read_text().splitlines()
+    env_text = "\n".join(env_lines)
+    assert (root / "openrouter-key").read_text().strip() == "from-env-file"
+    assert "BETTERAI_MCP_PORT=9001" in env_text
+    assert "BETTERAI_OPENROUTER_AGENT_MODEL=vendor/from-file" in env_text
+    assert "BETTERAI_CORPUS_ROOT=/data" in env_text  # internal forced, not /hack
+    assert "127.0.0.1:9001" in env_text  # allowed hosts derived from the resolved port
+    # the key is routed to the key file, never written as a settings value
+    assert not any(line.startswith("BETTERAI_OPENROUTER_API_KEY=") for line in env_lines)
+    # compose interpolates the port; host-side scripts bake the resolved port
+    assert "${BETTERAI_MCP_PORT}" in (root / "docker-compose.yml").read_text()
+    hook = (root / "hooks" / "user-prompt-submit").read_text()
+    assert ":9001/hooks/" in hook and "7777" not in hook
+    assert ":9001/mcp" in (root / "bin" / "betterai-mcp-stdio").read_text()
+
+
 def test_no_generated_file_contains_the_token_value(tmp_path: Path) -> None:
     # arrange / act
     root = _install(tmp_path)

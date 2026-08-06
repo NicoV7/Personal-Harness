@@ -13,10 +13,13 @@ from pathlib import Path
 import httpx
 
 from app.errors import Errors
-from app.installer.install_env import MCP_PORT, SERVER_HOST, betterai_root
+from app.installer.install_env import SERVER_HOST, betterai_root, installed_port
 
 PROTOCOL_VERSION = "2025-06-18"
-BASE_URL = f"http://{SERVER_HOST}:{MCP_PORT}"
+
+
+def _base_url(user_home: str) -> str:
+    return f"http://{SERVER_HOST}:{installed_port(user_home)}"
 
 
 def read_token(user_home: str) -> str:
@@ -29,7 +32,7 @@ def read_token(user_home: str) -> str:
 def server_get(user_home: str, path: str) -> dict:
     try:
         response = httpx.get(
-            f"{BASE_URL}{path}",
+            f"{_base_url(user_home)}{path}",
             headers={"Authorization": f"Bearer {read_token(user_home)}"},
             timeout=10.0,
         )
@@ -45,7 +48,7 @@ def server_get(user_home: str, path: str) -> dict:
 def server_post(user_home: str, path: str, payload: dict, *, timeout: float = 120.0) -> dict:
     try:
         response = httpx.post(
-            f"{BASE_URL}{path}",
+            f"{_base_url(user_home)}{path}",
             json=payload,
             headers={"Authorization": f"Bearer {read_token(user_home)}"},
             timeout=timeout,  # reindex/ingest embed the corpus; slower than a GET
@@ -65,7 +68,7 @@ def mcp_call(user_home: str, tool: str, arguments: dict) -> dict:
         "Authorization": f"Bearer {read_token(user_home)}",
         "Accept": "application/json, text/event-stream",
     }
-    url = f"{BASE_URL}/mcp"
+    url = f"{_base_url(user_home)}/mcp"
     init = {
         "jsonrpc": "2.0",
         "id": 1,

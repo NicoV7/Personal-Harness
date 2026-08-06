@@ -45,20 +45,26 @@ def perform_install(
     user_home: str,
     *,
     clients: list[str],
-    granularity: str,
-    memory_provider: str,
-    judge_model: str = DEFAULT_AGENT_MODEL,
+    granularity: str = "",
+    memory_provider: str = "",
+    judge_model: str = "",
     openrouter_key_file: str = "",
     openrouter_key: str = "",
     run_client_exec: bool,
     prompt_improver_model: str = "",
     with_default_skills: bool = False,
-    image: str | None = None,
+    image: str = "",
+    env_file: str = "",
     default_skills_repo: str = DEFAULT_SKILLS_REPO,
     default_skills_ref: str = DEFAULT_SKILLS_REF,
     on_step: Callable[[str], None] | None = None,
 ) -> str:
     """Write the full install tree under <user_home>/.betterai.
+
+    `env_file` is the user's config-surface `.env`: every non-secret value can
+    be set there and is applied over the built-in defaults (container internals
+    are forced regardless). Explicit CLI flags win over the file. The API key is
+    extracted from it and routed to the key resolver.
 
     `on_step` receives a short label before each phase so the CLI can echo
     progress and the wizard can stream it (the ~8 phases otherwise look hung
@@ -67,6 +73,7 @@ def perform_install(
     root = Path(betterai_root(user_home))
     env_path = root / ".env"
     existing = read_env(env_path) if env_path.exists() else None
+    file_overrides, file_key = _read_env_file_overrides(env_file)
     step("writing directories")
     for subdir in _SUBDIRS:
         (root / subdir).mkdir(parents=True, exist_ok=True)
@@ -74,16 +81,18 @@ def perform_install(
     seed_builtin_corpus(str(root))
     step("writing token and OpenRouter key")
     _write_token(root / "token")
-    write_private(root / "openrouter-key", _resolve_openrouter_key(openrouter_key, openrouter_key_file) + "\n")
+    key = _resolve_openrouter_key(openrouter_key, openrouter_key_file, file_key)
+    write_private(root / "openrouter-key", key + "\n")
     step("rendering .env")
-    overrides = {
+    # Explicit flags win over the env file; both layer over install_env defaults.
+    cli_overrides = {
         "BETTERAI_OPENROUTER_AGENT_MODEL": judge_model,
         "BETTERAI_PROMPT_IMPROVER_MODEL": prompt_improver_model,
         "BETTERAI_EDIT_GRANULARITY": granularity,
         "BETTERAI_MEMORY_PROVIDER": memory_provider,
+        "BETTERAI_IMAGE": image,
     }
-    if image:
-        overrides["BETTERAI_IMAGE"] = image
+    overrides = {**file_overrides, **{k: v for k, v in cli_overrides.items() if v}}
     values = install_env_values(
         user_home,
         overrides=overrides,
@@ -94,8 +103,10 @@ def perform_install(
     )
     write_env(root, values)
     step("rendering compose file")
-    write_private(root / "docker-compose.yml", render_compose(user_home, memory_provider))
-    _make_memory_dirs(memory_provider, user_home)
+    # Compose + memory dirs follow the resolved provider (file/flag/default).
+    resolved_memory = values["BETTERAI_MEMORY_PROVIDER"]
+    write_private(root / "docker-compose.yml", render_compose(user_home, resolved_memory))
+    _make_memory_dirs(resolved_memory, user_home)
     step("writing hooks and stdio bridge")
     write_hook_scripts(user_home)
     write_bridge(user_home)
@@ -108,10 +119,17 @@ def perform_install(
 @app.command()
 def install(
     clients: str = typer.Option("claude,codex", "--clients"),
-    granularity: str = typer.Option("none", "--granularity"),
-    with_memory: str = typer.Option("none", "--with-memory"),
+    env_file: str = typer.Option(
+        "", "--env-file", help="Config .env to read (default: ./.env if present); values override defaults"
+    ),
+    granularity: str = typer.Option(
+        "", "--granularity", help="Edit-budget gate: function|file|none (default from env/none)"
+    ),
+    with_memory: str = typer.Option(
+        "", "--with-memory", help="Memory provider: basic-memory|cognee|none (default from env/none)"
+    ),
     judge_model: str = typer.Option(
-        DEFAULT_AGENT_MODEL, "--judge-model", help="OpenRouter judge/agent model id"
+        "", "--judge-model", help=f"OpenRouter judge/agent model id (default {DEFAULT_AGENT_MODEL})"
     ),
     openrouter_key: str = typer.Option(
         "", "--openrouter-key", help="OpenRouter API key inline (overrides the env var / file)"
@@ -150,10 +168,12 @@ def install(
     re-wire clients use `betterai harness on`, not another install.
     """
     reinstall = (Path(betterai_root(_user_home())) / ".env").exists()
+    resolved_env_file = env_file or ("./.env" if Path(".env").is_file() else "")
     root = _fail_loud(
         lambda: perform_install(
             _user_home(),
             clients=_parse_clients(clients),
+            env_file=resolved_env_file,
             granularity=granularity,
             memory_provider=with_memory,
             judge_model=judge_model,
@@ -162,7 +182,7 @@ def install(
             run_client_exec=os.environ.get("BETTERAI_SKIP_CLIENT_EXEC") != "1",
             prompt_improver_model=prompt_improver_model,
             with_default_skills=with_default_skills,
-            image=image or None,
+            image=image,
             default_skills_repo=default_skills_repo,
             default_skills_ref=default_skills_ref,
             on_step=lambda message: typer.echo(f"  … {message}"),
@@ -497,22 +517,37 @@ def _write_token(path: Path) -> None:
     path.chmod(0o600)
 
 
-def _resolve_openrouter_key(inline: str, key_file: str) -> str:
+def _resolve_openrouter_key(inline: str, key_file: str, env_file_key: str = "") -> str:
     """The API key is the one required install input. Precedence: inline
-    --openrouter-key > explicit --openrouter-key-file > BETTERAI_OPENROUTER_API_KEY
-    env. Fail loud when none is set, naming every way to supply it."""
+    --openrouter-key > explicit --openrouter-key-file > the --env-file's
+    BETTERAI_OPENROUTER_API_KEY > the process env var. Fail loud when none is
+    set, naming every way to supply it."""
     if inline.strip():
         return inline.strip()
     if key_file:
         return _read_key_file(key_file)
+    if env_file_key.strip():
+        return env_file_key.strip()
     env_key = os.environ.get("BETTERAI_OPENROUTER_API_KEY", "").strip()
     if env_key:
         return env_key
     raise Errors.config_invalid(
         "openrouter_key",
-        "no OpenRouter API key: set BETTERAI_OPENROUTER_API_KEY, or pass "
-        "--openrouter-key / --openrouter-key-file",
+        "no OpenRouter API key: set BETTERAI_OPENROUTER_API_KEY, put it in the "
+        "--env-file, or pass --openrouter-key / --openrouter-key-file",
     )
+
+
+def _read_env_file_overrides(env_file: str) -> tuple[dict[str, str], str]:
+    """Parse the user config-surface `.env`: return (settings overrides, api key).
+    The key is popped out so it never lands in the generated `.env` as a value."""
+    if not env_file:
+        return {}, ""
+    source = Path(env_file).expanduser()
+    if not source.is_file():
+        raise Errors.config_invalid("--env-file", f"no such file: {env_file}")
+    overrides = read_env(source)
+    return overrides, overrides.pop("BETTERAI_OPENROUTER_API_KEY", "")
 
 
 def _read_key_file(source: str) -> str:

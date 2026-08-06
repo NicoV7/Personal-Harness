@@ -23,7 +23,7 @@ import redis.exceptions
 from redisvl.index import SearchIndex
 from redisvl.query import HybridQuery
 from redisvl.query.filter import FilterExpression, Tag
-from redisvl.utils.vectorize import OpenAITextVectorizer
+from redisvl.utils.vectorize import BaseVectorizer
 
 from app.errors import Errors
 from app.settings import Settings
@@ -49,7 +49,7 @@ _FT_TOKEN = re.compile(r"[A-Za-z0-9_]+")
 def search(
     prompt: str,
     *,
-    vectorizer: OpenAITextVectorizer,
+    vectorizer: BaseVectorizer,
     index: SearchIndex,
     settings: Settings,
     aspects: list[str] | None = None,
@@ -100,7 +100,7 @@ def _query_texts(prompt: str, aspects: list[str] | None) -> list[str]:
     return deduped
 
 
-def _embed(vectorizer: OpenAITextVectorizer, texts: list[str]) -> list[list[float]]:
+def _embed(vectorizer: BaseVectorizer, texts: list[str]) -> list[list[float]]:
     try:
         return vectorizer.embed_many(texts)
     except Exception as exc:  # re-raised typed: provider failure must say so

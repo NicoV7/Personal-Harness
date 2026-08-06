@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from app.errors import Errors
 
 EDIT_GRANULARITIES = ("function", "file", "none")
+EMBEDDING_PROVIDERS = ("local", "openai")
 HYBRID_FUSIONS = ("linear", "rrf")
 MEMORY_PROVIDERS = ("basic-memory", "cognee", "none")
 COMMENT_MODES = ("default", "none", "tokens", "lines")
@@ -52,7 +53,8 @@ REQUIRED_KEYS = (
     "BETTERAI_POSTGRES_DSN",
     "BETTERAI_OPENROUTER_BASE_URL",
     "BETTERAI_OPENROUTER_API_KEY_FILE",
-    "BETTERAI_OPENROUTER_EMBEDDING_MODEL",
+    "BETTERAI_EMBEDDING_PROVIDER",
+    "BETTERAI_EMBEDDING_MODEL",
     "BETTERAI_OPENROUTER_AGENT_MODEL",
     "BETTERAI_PROMPT_IMPROVER_MODEL",
     "BETTERAI_EMBEDDING_DIM",
@@ -121,7 +123,8 @@ class Settings:
     postgres_dsn: str
     openrouter_base_url: str
     openrouter_api_key_file: str
-    openrouter_embedding_model: str
+    embedding_provider: str  # "local" (in-process fastembed) | "openai" (hosted endpoint)
+    embedding_model: str  # fastembed model id for local, OpenAI model id for openai
     openrouter_agent_model: str
     prompt_improver_model: str  # "off" disables prompt expansion explicitly
     embedding_dim: int
@@ -157,7 +160,8 @@ class Settings:
             postgres_dsn=env["BETTERAI_POSTGRES_DSN"],
             openrouter_base_url=env["BETTERAI_OPENROUTER_BASE_URL"],
             openrouter_api_key_file=env["BETTERAI_OPENROUTER_API_KEY_FILE"],
-            openrouter_embedding_model=env["BETTERAI_OPENROUTER_EMBEDDING_MODEL"],
+            embedding_provider=_choice(env, "BETTERAI_EMBEDDING_PROVIDER", EMBEDDING_PROVIDERS),
+            embedding_model=env["BETTERAI_EMBEDDING_MODEL"],
             openrouter_agent_model=env["BETTERAI_OPENROUTER_AGENT_MODEL"],
             prompt_improver_model=env["BETTERAI_PROMPT_IMPROVER_MODEL"],
             embedding_dim=_int(env, "BETTERAI_EMBEDDING_DIM"),

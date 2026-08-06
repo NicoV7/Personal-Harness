@@ -65,11 +65,41 @@ def test_invalid_granularity_fails_loud_at_install_not_at_container_boot() -> No
     assert "BETTERAI_EDIT_GRANULARITY" in str(excinfo.value)
 
 
-def test_missing_judge_model_fails_loud_instead_of_guessing() -> None:
-    # arrange / act / assert
+def test_judge_model_defaults_so_a_bare_install_needs_no_model_flag() -> None:
+    # arrange / act: no overrides at all
+    values = install_env_values("/home/fixture")
+    # assert: the agent model falls back to the shipped default, not BAI-120
+    from app.installer.install_env import DEFAULT_AGENT_MODEL
+
+    assert values["BETTERAI_OPENROUTER_AGENT_MODEL"] == DEFAULT_AGENT_MODEL
+
+
+def test_blanking_a_required_key_via_override_still_fails_loud() -> None:
+    # arrange / act / assert: an explicit empty override is caught, not shipped
     with pytest.raises(ConfigMissingError) as excinfo:
-        install_env_values("/home/fixture")
+        install_env_values("/home/fixture", overrides={"BETTERAI_OPENROUTER_AGENT_MODEL": ""})
     assert "BETTERAI_OPENROUTER_AGENT_MODEL" in str(excinfo.value)
+
+
+def test_container_internals_are_forced_over_user_overrides() -> None:
+    # arrange: a user .env tries to move the corpus root off the /data mount
+    overrides = {**JUDGE_OVERRIDE, "BETTERAI_CORPUS_ROOT": "/hack", "BETTERAI_REDIS_URL": "redis://evil"}
+    # act
+    values = install_env_values("/home/fixture", overrides=overrides)
+    # assert: internals win so the bind-mount layout / service wiring can't break
+    assert values["BETTERAI_CORPUS_ROOT"] == "/data"
+    assert values["BETTERAI_REDIS_URL"] == "redis://redis:6379"
+
+
+def test_port_override_flows_into_allowed_hosts() -> None:
+    # arrange / act
+    values = install_env_values(
+        "/home/fixture", overrides={**JUDGE_OVERRIDE, "BETTERAI_MCP_PORT": "9001"}
+    )
+    # assert: the derived allowlist tracks the resolved port
+    assert values["BETTERAI_MCP_PORT"] == "9001"
+    assert "127.0.0.1:9001" in values["BETTERAI_ALLOWED_HOSTS"]
+    assert "7777" not in values["BETTERAI_ALLOWED_HOSTS"]
 
 
 def test_cli_overrides_win_over_generated_values() -> None:
@@ -122,3 +152,27 @@ def test_default_skills_absent_means_empty_sources() -> None:
     values = install_env_values("/home/fixture", overrides=JUDGE_OVERRIDE)
     # assert
     assert values["BETTERAI_SKILL_SOURCES"] == "[]"
+
+
+def test_embeddings_default_to_local_so_a_keys_only_install_indexes_offline() -> None:
+    # arrange / act
+    values = install_env_values("/home/fixture", overrides=JUDGE_OVERRIDE)
+    # assert: local fastembed, dim matching bge-base, cache forced onto /data
+    assert values["BETTERAI_EMBEDDING_PROVIDER"] == "local"
+    assert values["BETTERAI_EMBEDDING_MODEL"] == "BAAI/bge-base-en-v1.5"
+    assert values["BETTERAI_EMBEDDING_DIM"] == "768"
+    assert values["FASTEMBED_CACHE_PATH"] == "/data/models"
+
+
+def test_embedding_provider_and_dim_are_overridable_for_hosted() -> None:
+    # arrange / act: switch to a hosted 1536-dim endpoint
+    overrides = {
+        **JUDGE_OVERRIDE,
+        "BETTERAI_EMBEDDING_PROVIDER": "openai",
+        "BETTERAI_EMBEDDING_MODEL": "text-embedding-3-small",
+        "BETTERAI_EMBEDDING_DIM": "1536",
+    }
+    values = install_env_values("/home/fixture", overrides=overrides)
+    # assert
+    assert values["BETTERAI_EMBEDDING_PROVIDER"] == "openai"
+    assert values["BETTERAI_EMBEDDING_DIM"] == "1536"

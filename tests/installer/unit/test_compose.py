@@ -26,7 +26,7 @@ def test_betterai_service_publishes_loopback_only_and_mounts_sock_readonly() -> 
     services = yaml.safe_load(render_compose(HOME, "none"))["services"]
     # assert
     betterai = services["betterai"]
-    assert betterai["ports"] == ["127.0.0.1:7777:7777"]
+    assert betterai["ports"] == ["127.0.0.1:${BETTERAI_MCP_PORT}:${BETTERAI_MCP_PORT}"]
     assert f"{HOME}/.betterai:/data:rw" in betterai["volumes"]
     assert "/var/run/docker.sock:/var/run/docker.sock:ro" in betterai["volumes"]
     assert betterai["depends_on"]["redis"]["condition"] == "service_healthy"
@@ -58,6 +58,15 @@ def test_betterai_image_is_interpolated_from_env_not_baked_literal() -> None:
     # assert: the image ref lives only in .env, so an --image override at install
     # time is honored without re-rendering compose.
     assert betterai["image"] == "${BETTERAI_IMAGE}"
+
+
+def test_port_and_healthcheck_are_env_driven_not_a_baked_literal() -> None:
+    # arrange / act
+    betterai = yaml.safe_load(render_compose(HOME, "none"))["services"]["betterai"]
+    # assert: a custom BETTERAI_MCP_PORT publishes and probes without re-render.
+    assert betterai["ports"] == ["127.0.0.1:${BETTERAI_MCP_PORT}:${BETTERAI_MCP_PORT}"]
+    probe = " ".join(betterai["healthcheck"]["test"])
+    assert "BETTERAI_MCP_PORT" in probe and "7777" not in probe
 
 
 def test_basic_memory_variant_adds_a_fourth_service_on_8010() -> None:
