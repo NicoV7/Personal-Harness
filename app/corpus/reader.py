@@ -34,9 +34,16 @@ class CorpusReader:
     replaces the global one (rules/_meta/conflict-resolution.md); the
     dropped global ids are echoed via overridden_global_ids()."""
 
-    def __init__(self, global_root: str, repo_root: str | None = None) -> None:
+    def __init__(
+        self,
+        global_root: str,
+        repo_root: str | None = None,
+        *,
+        source_order: tuple[str, ...] = (),
+    ) -> None:
         self.global_root = global_root
         self.repo_root = repo_root
+        self.source_order = source_order
         self._overridden: list[str] | None = None
         self._parsed: dict[str, tuple[int, int, Artifact]] = {}
 
@@ -51,7 +58,9 @@ class CorpusReader:
         )
         for stale in set(self._parsed) - walked:
             del self._parsed[stale]
-        merged, overridden = _merge_repo_over_global(global_artifacts, repo_artifacts)
+        merged, overridden = _merge_by_precedence(
+            [*global_artifacts, *repo_artifacts], self.source_order
+        )
         self._overridden = overridden
         return merged
 
@@ -163,13 +172,43 @@ def _validation_summary(exc: ValidationError) -> str:
     return f"frontmatter invalid: {'; '.join(issues)}"
 
 
-def _merge_repo_over_global(
-    global_items: list[Artifact], repo_items: list[Artifact]
+def _precedence_rank(artifact: Artifact, source_order: tuple[str, ...]) -> int:
+    """Corpus precedence (higher wins): builtin < each configured source in
+    order < user-authored global < repo. Namespaces are read off source_path
+    so the ranking survives a re-read from disk."""
+    if artifact.scope == "repo":
+        return len(source_order) + 2
+    path = artifact.source_path or ""
+    if "/builtin/" in path:
+        return 0
+    for index, source_id in enumerate(source_order):
+        if f"/sources/{source_id}/" in path:
+            return 1 + index
+    if "/sources/" in path:
+        # A landed source not in the configured order (config drift): rank it
+        # just below user-authored files so a stale namespace never wins.
+        return len(source_order)
+    return len(source_order) + 1  # user-authored global
+
+
+def _merge_by_precedence(
+    artifacts: list[Artifact], source_order: tuple[str, ...]
 ) -> tuple[list[Artifact], list[str]]:
-    repo_ids = {artifact.id for artifact in repo_items}
-    overridden = [artifact.id for artifact in global_items if artifact.id in repo_ids]
-    surviving = [artifact for artifact in global_items if artifact.id not in repo_ids]
-    return [*surviving, *repo_items], overridden
+    """Dedup by id keeping the highest-precedence artifact; winners stay in
+    first-seen order, and every id that lost a collision is reported."""
+    best: dict[str, tuple[int, Artifact]] = {}
+    overridden: list[str] = []
+    for artifact in artifacts:
+        rank = _precedence_rank(artifact, source_order)
+        current = best.get(artifact.id)
+        if current is None:
+            best[artifact.id] = (rank, artifact)
+        elif rank >= current[0]:
+            best[artifact.id] = (rank, artifact)
+            overridden.append(artifact.id)
+        else:
+            overridden.append(artifact.id)
+    return [artifact for _, artifact in best.values()], overridden
 
 
 def _memories_under(directory: Path, scope: Scope) -> list[Memory]:

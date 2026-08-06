@@ -45,7 +45,10 @@ def build_deps(settings: Settings) -> Deps:
     return Deps(
         settings=settings,
         audit=AuditLog(settings.audit_path),
-        corpus=CorpusReader(settings.corpus_root),
+        corpus=CorpusReader(
+            settings.corpus_root,
+            source_order=tuple(source.id for source in settings.skill_sources),
+        ),
         pipeline=Retrieval(settings),
         store=InMemorySessionStore(),
         chat=ChatClientProvider(settings),

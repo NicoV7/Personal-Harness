@@ -5,16 +5,17 @@ a missing key crashes boot with BAI-120. Every concrete value therefore
 must be minted exactly once, at install time, and written into the
 user-visible `.env`. Nothing else in the codebase invents config values.
 
-Two values are deliberately NOT minted here, because guessing them would
-be a silent default in disguise:
+Two values are still never minted *inside* ``install_env_values`` -- a
+missing judge model here is BAI-120, not a placeholder:
 
 - ``BETTERAI_OPENROUTER_AGENT_MODEL`` (the eval judge model): the CLI
-  requires ``--judge-model`` (or its interactive prompt) and passes it
-  through ``overrides``. Absent -> BAI-120. No placeholder ever lands in
-  a generated `.env`.
-- the OpenRouter API key: the CLI requires ``--openrouter-key-file`` and
-  copies the key to ``<home>/.betterai/openrouter-key`` (0600); the env
-  only names the in-container path to that file.
+  layer supplies a default (``DEFAULT_AGENT_MODEL``) and passes it through
+  ``overrides``; absent from overrides it is still BAI-120, so a caller that
+  blanks it out fails loud rather than shipping a guess.
+- the OpenRouter API key: the CLI resolves it (``--openrouter-key`` >
+  ``--openrouter-key-file`` > ``BETTERAI_OPENROUTER_API_KEY`` env) and writes
+  it to ``<home>/.betterai/openrouter-key`` (0600); the env only names the
+  in-container path to that file.
 
 Paths in the returned mapping are container paths, because the `.env`
 is the container's env_file: ``<home>/.betterai`` on the host mounts at
@@ -26,13 +27,18 @@ compose interpolates it into the postgres service from the same `.env`.
 
 from __future__ import annotations
 
+import json
 import secrets
+from importlib.metadata import version
 from pathlib import Path
 
 from app.errors import Errors
 from app.settings import REQUIRED_KEYS, Settings
 
-BETTERAI_IMAGE = "ghcr.io/nicov7/personal-harness-py:0.8.0"
+# Published image repo; the tag is derived from the installed package version
+# (default_image) so it never drifts from pyproject. Overridable per install
+# via --image, so this literal is a default, not a hard dependency.
+DEFAULT_IMAGE_REPO = "ghcr.io/nicov7/personal-harness-py"
 SUPERGATEWAY_IMAGE = "supercorp/supergateway:3.4.3"
 REDIS_IMAGE = "redis:8.8"
 POSTGRES_IMAGE = "pgvector/pgvector:0.8.4-pg17-bookworm"
@@ -42,6 +48,27 @@ MCP_PORT = 7777
 SERVER_HOST = "127.0.0.1"
 DOCKER_SOCK = "/var/run/docker.sock"
 CONTAINER_DATA = "/data"
+# Default general skill pack wired by `install --with-default-skills`; the repo
+# and ref are overridable per install so the pack is not pinned to one owner.
+DEFAULT_SKILLS_REPO = "nicov7/betterai-skills"
+DEFAULT_SKILLS_REF = "main"
+# Judge/distiller/classifier model (also the prompt-improver fallback). The CLI
+# passes this as the --judge-model default so a keys-only install needs no model
+# flag; overridable per install.
+DEFAULT_AGENT_MODEL = "google/gemini-2.5-flash"
+
+
+def default_image() -> str:
+    """The container image ref the installer bakes into `.env` by default:
+    the published repo tagged with the installed engine version, so a re-install
+    always names the image matching the running code (no duplicated tag literal
+    to drift from pyproject)."""
+    return f"{DEFAULT_IMAGE_REPO}:{version('betterai')}"
+
+
+def default_skill_sources(repo: str, ref: str) -> str:
+    """BETTERAI_SKILL_SOURCES JSON for the single opt-in 'default' github pack."""
+    return json.dumps([{"id": "default", "type": "github", "repo": repo, "ref": ref}])
 
 
 def betterai_root(home: str) -> str:
@@ -50,7 +77,13 @@ def betterai_root(home: str) -> str:
 
 
 def install_env_values(
-    home: str, overrides: dict | None = None, *, existing: dict[str, str] | None = None
+    home: str,
+    overrides: dict | None = None,
+    *,
+    existing: dict[str, str] | None = None,
+    with_default_skills: bool = False,
+    default_skills_repo: str = DEFAULT_SKILLS_REPO,
+    default_skills_ref: str = DEFAULT_SKILLS_REF,
 ) -> dict[str, str]:
     """Return the complete env mapping the installer writes to `.env`.
 
@@ -68,6 +101,10 @@ def install_env_values(
     del home  # container paths are fixed; kept in the signature for the seam
     password = (existing or {}).get("BETTERAI_POSTGRES_PASSWORD") or secrets.token_urlsafe(24)
     values: dict[str, str] = {
+        # Extra key (like BETTERAI_POSTGRES_PASSWORD): docker compose interpolates
+        # it into the betterai service image; the app never reads its own image,
+        # so it is not in REQUIRED_KEYS/Settings.
+        "BETTERAI_IMAGE": default_image(),
         "BETTERAI_CORPUS_ROOT": CONTAINER_DATA,
         "BETTERAI_AUDIT_PATH": f"{CONTAINER_DATA}/audit/audit.jsonl",
         "BETTERAI_BIND_HOST": "0.0.0.0",
@@ -97,9 +134,13 @@ def install_env_values(
         "BETTERAI_READ_GATE": "on",
         "BETTERAI_RECEIPT_GATE": "on",
         "BETTERAI_REQUIRED_READS_MAX": "5",
-        "BETTERAI_SKILLS_REPO_URL": "https://github.com/nicov7/betterai-skills",
+        "BETTERAI_SKILL_SOURCES": "[]",
         "BETTERAI_SKILLS_SYNC_TTL": "3600",
     }
+    if with_default_skills:
+        values["BETTERAI_SKILL_SOURCES"] = default_skill_sources(
+            default_skills_repo, default_skills_ref
+        )
     values.update(overrides or {})
     if not values.get("BETTERAI_PROMPT_IMPROVER_MODEL"):
         # Generation-time derivation (sanctioned here, never at runtime):

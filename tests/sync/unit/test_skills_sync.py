@@ -1,4 +1,7 @@
-"""SkillsSync: tarball landing, ETag short-circuit, guards, TTL gating."""
+"""SkillsSync: tarball landing, ETag short-circuit, guards, TTL gating.
+
+Multi-source API: settings carry a tuple of SkillSource; each lands under its
+own sources/<id>/ namespace and its own marker entry (app/sync/skills.py)."""
 
 from __future__ import annotations
 
@@ -13,10 +16,11 @@ import httpx
 import pytest
 
 from app.errors import SkillsSyncError
+from app.settings import SkillSource
 from app.sync.skills import SkillsSync, tarball_url
 from tests.mcp.gate_helpers import FakeCorpus, make_deps, make_settings, make_skill
 
-REPO = "https://github.com/test/skills"
+REPO = "test/skills"
 
 SKILL_MD = """---
 id: synced-skill
@@ -28,6 +32,10 @@ Use composition.
 """
 
 INVALID_MD = "no frontmatter here"
+
+
+def _source(source_id: str = "default", *, repo: str = REPO, ref: str = "main") -> SkillSource:
+    return SkillSource(id=source_id, type="github", location=repo, ref=ref)
 
 
 def _targz(files: dict[str, str]) -> bytes:
@@ -51,8 +59,10 @@ def _serving(content: bytes, headers: dict | None = None):
     return httpx.MockTransport(handler), requests
 
 
-def _sync_deps(tmp_path, *, transport, corpus=None, ttl=3600):
-    settings = make_settings(tmp_path, skills_repo_url=REPO, skills_sync_ttl=ttl)
+def _sync_deps(tmp_path, *, transport, corpus=None, ttl=3600, sources=None):
+    settings = make_settings(
+        tmp_path, skill_sources=sources or (_source(),), skills_sync_ttl=ttl
+    )
     return make_deps(
         tmp_path, settings=settings, corpus=corpus, sync=SkillsSync(transport=transport)
     )
@@ -66,10 +76,12 @@ def _write_marker(deps, state: dict) -> Path:
 
 
 def test_tarball_url_derivation():
-    # arrange / act / assert
-    assert tarball_url(REPO) == "https://codeload.github.com/test/skills/tar.gz/refs/heads/main"
+    # arrange / act / assert: the short /tar.gz/<ref> form accepts a branch or tag
+    assert tarball_url(REPO, "main") == "https://codeload.github.com/test/skills/tar.gz/main"
     with pytest.raises(SkillsSyncError):
-        tarball_url("https://gitlab.example/owner/repo")
+        tarball_url("owner/repo/extra", "main")
+    with pytest.raises(SkillsSyncError):
+        tarball_url(REPO, "")
 
 
 async def test_run_now_lands_files_and_stamps_marker(tmp_path):
@@ -86,17 +98,18 @@ async def test_run_now_lands_files_and_stamps_marker(tmp_path):
     landed = (
         Path(deps.settings.corpus_root)
         / "skills"
-        / "synced-github"
+        / "sources"
+        / "default"
         / "testing"
         / "synced-skill.md"
     )
-    assert summary == {"status": "ok", "written": 1, "url": REPO}
+    assert summary == {"status": "ok", "sources": {"default": {"status": "ok", "written": 1}}}
     assert landed.read_text(encoding="utf-8") == SKILL_MD
     marker = json.loads(
         (Path(deps.settings.corpus_root) / "_meta" / "skills-sync.json").read_text()
     )
-    assert marker["status"] == "ok"
-    assert marker["etag"] == '"v1"'
+    assert marker["default"]["status"] == "ok"
+    assert marker["default"]["etag"] == '"v1"'
 
 
 async def test_etag_304_short_circuits(tmp_path):
@@ -108,27 +121,27 @@ async def test_etag_304_short_circuits(tmp_path):
         return httpx.Response(304)
 
     deps = _sync_deps(tmp_path, transport=httpx.MockTransport(handler))
-    _write_marker(deps, {"ts": 0, "etag": '"v1"', "status": "ok"})
+    _write_marker(deps, {"default": {"ts": 0, "etag": '"v1"', "status": "ok"}})
 
     # act
     summary = await deps.sync.run_now(deps)
 
     # assert
     assert sent == ['"v1"']
-    assert summary["status"] == "unchanged"
+    assert summary["sources"]["default"]["status"] == "unchanged"
 
 
-async def test_invalid_artifact_aborts_whole_sync(tmp_path):
+async def test_invalid_artifact_aborts_whole_source(tmp_path):
     # arrange
     transport, _ = _serving(
         _targz({"skills/good.md": SKILL_MD, "skills/bad.md": INVALID_MD})
     )
     deps = _sync_deps(tmp_path, transport=transport)
 
-    # act / assert: nothing lands, not even the valid file
+    # act / assert: nothing lands for this source, not even the valid file
     with pytest.raises(SkillsSyncError):
         await deps.sync.run_now(deps)
-    assert not (Path(deps.settings.corpus_root) / "skills" / "synced-github").exists()
+    assert not (Path(deps.settings.corpus_root) / "skills" / "sources" / "default").exists()
 
 
 async def test_collision_with_user_artifact_aborts(tmp_path):
@@ -144,11 +157,11 @@ async def test_collision_with_user_artifact_aborts(tmp_path):
 
 
 async def test_off_disables_run_now_and_status_line(tmp_path):
-    # arrange: gate_helpers default settings have skills_repo_url="off"
+    # arrange: gate_helpers default settings have skill_sources=()
     deps = make_deps(tmp_path)
 
     # act / assert
-    assert await deps.sync.run_now(deps) == {"status": "off", "written": 0}
+    assert await deps.sync.run_now(deps) == {"status": "off", "written": 0, "sources": {}}
     assert deps.sync.ensure_fresh(deps) is None
 
 
@@ -156,13 +169,13 @@ async def test_ensure_fresh_within_ttl_reports_age_without_fetching(tmp_path):
     # arrange
     transport, requests = _serving(_targz({}))
     deps = _sync_deps(tmp_path, transport=transport)
-    _write_marker(deps, {"ts": time.time() - 60, "etag": None, "status": "ok"})
+    _write_marker(deps, {"default": {"ts": time.time() - 60, "etag": None, "status": "ok"}})
 
     # act
     line = deps.sync.ensure_fresh(deps)
 
     # assert
-    assert "last refresh" in line
+    assert "default:" in line and "ago" in line
     assert requests == []
 
 
@@ -170,7 +183,7 @@ async def test_ensure_fresh_stale_schedules_background_refresh(tmp_path):
     # arrange
     transport, requests = _serving(_targz({"skills/testing/synced-skill.md": SKILL_MD}))
     deps = _sync_deps(tmp_path, transport=transport, ttl=1)
-    _write_marker(deps, {"ts": time.time() - 7200, "etag": None, "status": "ok"})
+    _write_marker(deps, {"default": {"ts": time.time() - 7200, "etag": None, "status": "ok"}})
 
     # act
     line = deps.sync.ensure_fresh(deps)
@@ -180,7 +193,7 @@ async def test_ensure_fresh_stale_schedules_background_refresh(tmp_path):
         await asyncio.sleep(0.01)
 
     # assert
-    assert "background" in line
+    assert "refreshing" in line
     assert requests
 
 

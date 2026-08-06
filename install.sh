@@ -3,6 +3,13 @@
 # `betterai install` do the real work (dirs, token, .env, compose,
 # adapters, hook scripts). No npx anywhere. Fail loud on anything
 # missing - no silent fallbacks (fail-loud-no-retries).
+#
+# The only required input is the OpenRouter API key. Export it and this
+# script runs unattended; everything else defaults:
+#     export BETTERAI_OPENROUTER_API_KEY=sk-or-...
+#     ./install.sh
+# Extra args pass through to `betterai install` (e.g. --openrouter-key,
+# --judge-model, --with-memory).
 set -euo pipefail
 
 need() {

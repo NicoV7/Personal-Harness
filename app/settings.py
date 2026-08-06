@@ -8,6 +8,8 @@ user-visible `.env`; nothing is silently applied at runtime.
 
 from __future__ import annotations
 
+import json
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 
@@ -19,6 +21,26 @@ MEMORY_PROVIDERS = ("basic-memory", "cognee", "none")
 COMMENT_MODES = ("default", "none", "tokens", "lines")
 READ_GATE_MODES = ("on", "off")
 RECEIPT_GATE_MODES = ("on", "off")
+SKILL_SOURCE_TYPES = ("github", "local")
+_SOURCE_ID_RE = re.compile(r"^[a-z0-9-]+$")
+
+
+@dataclass(frozen=True)
+class SkillSource:
+    """One place the corpus pulls a detached skill pack from.
+
+    ``location`` is 'owner/repo' for github (``ref`` a branch or tag) or a
+    filesystem path for local (``ref`` is None). Each source lands under its
+    own ``sources/<id>/`` corpus namespace; list order is retrieval
+    precedence -- later sources override earlier ones by id
+    (app/corpus/reader.py).
+    """
+
+    id: str
+    type: str
+    location: str
+    ref: str | None
+
 
 REQUIRED_KEYS = (
     "BETTERAI_CORPUS_ROOT",
@@ -47,7 +69,7 @@ REQUIRED_KEYS = (
     "BETTERAI_READ_GATE",
     "BETTERAI_RECEIPT_GATE",
     "BETTERAI_REQUIRED_READS_MAX",
-    "BETTERAI_SKILLS_REPO_URL",
+    "BETTERAI_SKILL_SOURCES",
     "BETTERAI_SKILLS_SYNC_TTL",
 )
 
@@ -116,7 +138,7 @@ class Settings:
     read_gate: str  # "off" is the explicit escape hatch: delivery/receipts/audit still run
     receipt_gate: str  # mirrors read_gate: "off" disables only the deny
     required_reads_max: int
-    skills_repo_url: str  # "off" disables the GitHub skills sync explicitly
+    skill_sources: tuple[SkillSource, ...]  # detached packs in precedence order (empty = built-ins only)
     skills_sync_ttl: int
 
     @classmethod
@@ -152,7 +174,7 @@ class Settings:
             read_gate=_choice(env, "BETTERAI_READ_GATE", READ_GATE_MODES),
             receipt_gate=_choice(env, "BETTERAI_RECEIPT_GATE", RECEIPT_GATE_MODES),
             required_reads_max=_positive_int(env, "BETTERAI_REQUIRED_READS_MAX"),
-            skills_repo_url=_https_or_off(env, "BETTERAI_SKILLS_REPO_URL"),
+            skill_sources=_skill_sources(env, "BETTERAI_SKILL_SOURCES"),
             skills_sync_ttl=_positive_int(env, "BETTERAI_SKILLS_SYNC_TTL"),
         )
 
@@ -201,11 +223,50 @@ def _comment_policy(env: Mapping[str, str], key: str) -> CommentPolicy:
         raise Errors.config_invalid(key, str(exc)) from exc
 
 
-def _https_or_off(env: Mapping[str, str], key: str) -> str:
+def _skill_sources(env: Mapping[str, str], key: str) -> tuple[SkillSource, ...]:
+    """Parse BETTERAI_SKILL_SOURCES: a JSON array of source objects (empty
+    array = built-ins only). Array order is retrieval precedence."""
     raw = env[key]
-    if raw != "off" and not raw.startswith("https://"):
-        raise Errors.config_invalid(key, f"expected 'off' or an https:// URL, got {raw!r}")
-    return raw
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise Errors.config_invalid(key, f"expected a JSON array, got {raw!r}: {exc}")
+    if not isinstance(data, list):
+        raise Errors.config_invalid(key, f"expected a JSON array, got {type(data).__name__}")
+    seen: set[str] = set()
+    return tuple(_one_source(key, item, seen) for item in data)
+
+
+def _one_source(key: str, item: object, seen: set[str]) -> SkillSource:
+    if not isinstance(item, dict):
+        raise Errors.config_invalid(key, f"each source must be an object, got {item!r}")
+    source_id = item.get("id")
+    if not isinstance(source_id, str) or not _SOURCE_ID_RE.match(source_id):
+        raise Errors.config_invalid(key, f"source id must match [a-z0-9-]+, got {source_id!r}")
+    if source_id in seen:
+        raise Errors.config_invalid(key, f"duplicate source id {source_id!r}")
+    seen.add(source_id)
+    source_type = item.get("type")
+    if source_type not in SKILL_SOURCE_TYPES:
+        raise Errors.config_invalid(
+            key,
+            f"source {source_id!r} type must be one of {SKILL_SOURCE_TYPES}, "
+            f"got {item.get('type')!r}",
+        )
+    if source_type == "github":
+        repo = item.get("repo")
+        ref = item.get("ref")
+        if not isinstance(repo, str) or repo.count("/") != 1 or not all(repo.split("/")):
+            raise Errors.config_invalid(
+                key, f"github source {source_id!r} needs 'repo' as 'owner/name', got {repo!r}"
+            )
+        if not isinstance(ref, str) or not ref:
+            raise Errors.config_invalid(key, f"github source {source_id!r} needs a non-empty 'ref'")
+        return SkillSource(id=source_id, type="github", location=repo, ref=ref)
+    path = item.get("path")
+    if not isinstance(path, str) or not path:
+        raise Errors.config_invalid(key, f"local source {source_id!r} needs a non-empty 'path'")
+    return SkillSource(id=source_id, type="local", location=path, ref=None)
 
 
 def _hosts(raw: str | None) -> tuple[str, ...] | None:

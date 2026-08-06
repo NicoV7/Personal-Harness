@@ -16,6 +16,7 @@ from starlette.testclient import TestClient
 
 from app.errors import Errors
 from app.hooks.routes import hook_routes
+from app.settings import SkillSource
 from app.mcp.read_gate import store as read_store
 from app.mcp.retrieval_receipt_gate import store as receipt_store
 from tests.mcp.gate_helpers import (
@@ -201,10 +202,13 @@ def _sync_marker(settings, state: dict) -> None:
     marker.write_text(json.dumps(state), encoding="utf-8")
 
 
+_SYNC_SOURCE = SkillSource(id="default", type="github", location="test/skills", ref="main")
+
+
 def test_prompt_reports_sync_status_line(tmp_path):
     # arrange: fresh marker so the line is deterministic (no network)
-    settings = make_settings(tmp_path, skills_repo_url="https://github.com/test/skills")
-    _sync_marker(settings, {"ts": time.time(), "etag": None, "status": "ok"})
+    settings = make_settings(tmp_path, skill_sources=(_SYNC_SOURCE,))
+    _sync_marker(settings, {"default": {"ts": time.time(), "etag": None, "status": "ok"}})
     client, _ = _client_and_deps(
         tmp_path, pipeline=_matching_pipeline(), settings=settings
     )
@@ -217,15 +221,15 @@ def test_prompt_reports_sync_status_line(tmp_path):
 
     # assert
     context = body["hookSpecificOutput"]["additionalContext"]
-    assert "BetterAI skills sync: last refresh" in context
+    assert "BetterAI skills sync —" in context and "default:" in context and "ago" in context
 
 
 def test_sync_failure_only_warns_and_never_blocks(tmp_path):
     # arrange
-    settings = make_settings(tmp_path, skills_repo_url="https://github.com/test/skills")
+    settings = make_settings(tmp_path, skill_sources=(_SYNC_SOURCE,))
     _sync_marker(
         settings,
-        {"ts": time.time(), "etag": None, "status": "failed", "error": "HTTP 500"},
+        {"default": {"ts": time.time(), "etag": None, "status": "failed", "error": "HTTP 500"}},
     )
     client, _ = _client_and_deps(
         tmp_path, pipeline=_matching_pipeline(), settings=settings
@@ -242,7 +246,7 @@ def test_sync_failure_only_warns_and_never_blocks(tmp_path):
 
     # assert
     context = prompt["hookSpecificOutput"]["additionalContext"]
-    assert "skills sync FAILED [BAI-610]" in context
+    assert "default: FAILED [BAI-610]" in context
     assert write["hookSpecificOutput"]["permissionDecision"] == "allow"
 
 

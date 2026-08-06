@@ -15,12 +15,16 @@ applies_when:
     - Dockerfile
     - src/cli/**
     - src/hooks/**
+    - app/installer/**
+    - app/cli.py
   intents:
     - install harness
     - no npx
     - configure codex
     - configure claude
     - provider config
+    - portable install
+    - container image config
 related_rules:
   - no-catch-all-exception-masking
   - surgical-changes
@@ -64,6 +68,26 @@ starts Docker, and handles bearer/provider secrets.
    secret values appear in generated config files.
 8. Run `npm run typecheck`, focused Vitest suites, and the relevant
    `run-harness-evals` smoke path before releasing.
+9. Keep the install portable — no personal identifiers baked as source
+   literals. The container image ref belongs in the generated `.env` as
+   `BETTERAI_IMAGE`, and `docker-compose.yml` must interpolate `${BETTERAI_IMAGE}`
+   (like `${BETTERAI_POSTGRES_PASSWORD}`) rather than render the value, so an
+   `--image` install override is honored without re-rendering compose. Derive the
+   default tag from the installed package version
+   (`importlib.metadata.version("betterai")`) — never a hardcoded tag literal that
+   drifts from `pyproject`. Any default artifact repo (e.g. the `--with-default-skills`
+   pack) must be overridable via a CLI flag, not pinned to one owner.
+10. Keep the install keys-only: the sole value a user must supply is the
+    provider API key. Resolve it once (inline `--openrouter-key` > explicit
+    `--openrouter-key-file` > `BETTERAI_OPENROUTER_API_KEY` env), write it to the
+    0600 key file, and never inline a secret in `.env`; fail loud naming every way
+    to supply it when none is set. Every non-secret (judge model, ports, TTLs) ships
+    a default so a fresh install runs with no prompts or flags.
+11. Rename settings keys in lockstep. A `.env`/settings key rename (e.g.
+    `BETTERAI_SKILLS_REPO_URL` → `BETTERAI_SKILL_SOURCES`) is not done until the
+    installer defaults, `.env.example`, every test fixture/builder, and the docs
+    all move together — a half-migrated rename leaves the suite red and the example
+    file lying about the schema.
 
 ## What good looks like
 

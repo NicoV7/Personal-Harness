@@ -25,8 +25,15 @@ from app.installer.compose import render_compose
 from app.installer.env_file import read_env, write_env, write_private
 from app.installer.harness_ops import perform_harness
 from app.installer.hooks_scripts import write_hook_scripts
-from app.installer.install_env import betterai_root, install_env_values
+from app.installer.install_env import (
+    DEFAULT_AGENT_MODEL,
+    DEFAULT_SKILLS_REF,
+    DEFAULT_SKILLS_REPO,
+    betterai_root,
+    install_env_values,
+)
 from app.installer.memory_provider import memory_provider_wiring
+from app.installer.seed_builtin import seed_builtin_corpus
 from app.mcp_client import mcp_call, server_get, server_post
 
 app = typer.Typer(no_args_is_help=True, add_completion=False)
@@ -40,10 +47,15 @@ def perform_install(
     clients: list[str],
     granularity: str,
     memory_provider: str,
-    judge_model: str,
-    openrouter_key_file: str,
+    judge_model: str = DEFAULT_AGENT_MODEL,
+    openrouter_key_file: str = "",
+    openrouter_key: str = "",
     run_client_exec: bool,
     prompt_improver_model: str = "",
+    with_default_skills: bool = False,
+    image: str | None = None,
+    default_skills_repo: str = DEFAULT_SKILLS_REPO,
+    default_skills_ref: str = DEFAULT_SKILLS_REF,
     on_step: Callable[[str], None] | None = None,
 ) -> str:
     """Write the full install tree under <user_home>/.betterai.
@@ -58,19 +70,27 @@ def perform_install(
     step("writing directories")
     for subdir in _SUBDIRS:
         (root / subdir).mkdir(parents=True, exist_ok=True)
+    step("seeding built-in skills")
+    seed_builtin_corpus(str(root))
     step("writing token and OpenRouter key")
     _write_token(root / "token")
-    _copy_key_file(openrouter_key_file, root / "openrouter-key")
+    write_private(root / "openrouter-key", _resolve_openrouter_key(openrouter_key, openrouter_key_file) + "\n")
     step("rendering .env")
+    overrides = {
+        "BETTERAI_OPENROUTER_AGENT_MODEL": judge_model,
+        "BETTERAI_PROMPT_IMPROVER_MODEL": prompt_improver_model,
+        "BETTERAI_EDIT_GRANULARITY": granularity,
+        "BETTERAI_MEMORY_PROVIDER": memory_provider,
+    }
+    if image:
+        overrides["BETTERAI_IMAGE"] = image
     values = install_env_values(
         user_home,
-        overrides={
-            "BETTERAI_OPENROUTER_AGENT_MODEL": judge_model,
-            "BETTERAI_PROMPT_IMPROVER_MODEL": prompt_improver_model,
-            "BETTERAI_EDIT_GRANULARITY": granularity,
-            "BETTERAI_MEMORY_PROVIDER": memory_provider,
-        },
+        overrides=overrides,
         existing=existing,
+        with_default_skills=with_default_skills,
+        default_skills_repo=default_skills_repo,
+        default_skills_ref=default_skills_ref,
     )
     write_env(root, values)
     step("rendering compose file")
@@ -90,14 +110,37 @@ def install(
     clients: str = typer.Option("claude,codex", "--clients"),
     granularity: str = typer.Option("none", "--granularity"),
     with_memory: str = typer.Option("none", "--with-memory"),
-    judge_model: str = typer.Option(..., "--judge-model", prompt="OpenRouter judge model id"),
+    judge_model: str = typer.Option(
+        DEFAULT_AGENT_MODEL, "--judge-model", help="OpenRouter judge/agent model id"
+    ),
+    openrouter_key: str = typer.Option(
+        "", "--openrouter-key", help="OpenRouter API key inline (overrides the env var / file)"
+    ),
     openrouter_key_file: str = typer.Option(
-        ..., "--openrouter-key-file", prompt="Path to a file containing your OpenRouter API key"
+        "", "--openrouter-key-file", help="Path to a file containing your OpenRouter API key"
     ),
     prompt_improver_model: str = typer.Option(
         "",
         "--prompt-improver-model",
         help="OpenRouter model for prompt expansion; empty reuses the judge model, 'off' disables",
+    ),
+    with_default_skills: bool = typer.Option(
+        False,
+        "--with-default-skills",
+        help="Seed the default general skill pack as a github skill source",
+    ),
+    image: str = typer.Option(
+        "",
+        "--image",
+        help="Container image ref; empty uses ghcr.io/nicov7/personal-harness-py:<version>",
+    ),
+    default_skills_repo: str = typer.Option(
+        DEFAULT_SKILLS_REPO,
+        "--default-skills-repo",
+        help="owner/name of the --with-default-skills github pack",
+    ),
+    default_skills_ref: str = typer.Option(
+        DEFAULT_SKILLS_REF, "--default-skills-ref", help="branch or tag of the default skills pack"
     ),
 ) -> None:
     """Write dirs, token, .env, compose, hooks, bridge, and client adapters.
@@ -114,9 +157,14 @@ def install(
             granularity=granularity,
             memory_provider=with_memory,
             judge_model=judge_model,
+            openrouter_key=openrouter_key,
             openrouter_key_file=openrouter_key_file,
             run_client_exec=os.environ.get("BETTERAI_SKIP_CLIENT_EXEC") != "1",
             prompt_improver_model=prompt_improver_model,
+            with_default_skills=with_default_skills,
+            image=image or None,
+            default_skills_repo=default_skills_repo,
+            default_skills_ref=default_skills_ref,
             on_step=lambda message: typer.echo(f"  … {message}"),
         )
     )
@@ -449,11 +497,30 @@ def _write_token(path: Path) -> None:
     path.chmod(0o600)
 
 
-def _copy_key_file(source: str, target: Path) -> None:
+def _resolve_openrouter_key(inline: str, key_file: str) -> str:
+    """The API key is the one required install input. Precedence: inline
+    --openrouter-key > explicit --openrouter-key-file > BETTERAI_OPENROUTER_API_KEY
+    env. Fail loud when none is set, naming every way to supply it."""
+    if inline.strip():
+        return inline.strip()
+    if key_file:
+        return _read_key_file(key_file)
+    env_key = os.environ.get("BETTERAI_OPENROUTER_API_KEY", "").strip()
+    if env_key:
+        return env_key
+    raise Errors.config_invalid(
+        "openrouter_key",
+        "no OpenRouter API key: set BETTERAI_OPENROUTER_API_KEY, or pass "
+        "--openrouter-key / --openrouter-key-file",
+    )
+
+
+def _read_key_file(source: str) -> str:
     source_path = Path(source).expanduser()
-    if not source_path.is_file() or not source_path.read_text().strip():
+    text = source_path.read_text() if source_path.is_file() else ""
+    if not text.strip():
         raise Errors.config_invalid("--openrouter-key-file", f"no readable key at {source}")
-    write_private(target, source_path.read_text())
+    return text.strip()
 
 
 def _make_memory_dirs(provider: str, user_home: str) -> None:
