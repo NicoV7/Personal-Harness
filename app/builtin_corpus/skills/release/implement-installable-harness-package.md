@@ -99,6 +99,14 @@ starts Docker, and handles bearer/provider secrets.
     back from the installed `.env` — never a hardcoded `7777`. Ship only the
     user-facing surface in `.env.example`; keep container internals and any host-dev
     paths out of it.
+13. Publish the image, don't build it in prod. A harness that ships a container is
+    NOT installable until the image exists in the registry the installer defaults to
+    (`default_image()`), built **multi-arch** (amd64 + arm64) by CI on a version tag,
+    with the tag == `pyproject` version == `default_image()` tag (assert this in CI so
+    they can't drift). Use the built-in `GITHUB_TOKEN` (`packages: write`) — no PAT.
+    The GHCR package must be **public** for the installer's anonymous `docker pull`
+    (one-time visibility setting). "Works on my machine" = you `docker build`-ed
+    locally; a fresh `betterai start` pulls, so an unpublished image is a hard blocker.
 
 ## What good looks like
 
