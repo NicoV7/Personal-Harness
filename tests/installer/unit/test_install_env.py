@@ -154,25 +154,26 @@ def test_default_skills_absent_means_empty_sources() -> None:
     assert values["BETTERAI_SKILL_SOURCES"] == "[]"
 
 
-def test_embeddings_default_to_local_so_a_keys_only_install_indexes_offline() -> None:
+def test_embeddings_default_to_openai_cloud_stored_locally() -> None:
     # arrange / act
     values = install_env_values("/home/fixture", overrides=JUDGE_OVERRIDE)
-    # assert: local fastembed, dim matching bge-base, cache forced onto /data
-    assert values["BETTERAI_EMBEDDING_PROVIDER"] == "local"
-    assert values["BETTERAI_EMBEDDING_MODEL"] == "BAAI/bge-base-en-v1.5"
-    assert values["BETTERAI_EMBEDDING_DIM"] == "768"
-    assert values["FASTEMBED_CACHE_PATH"] == "/data/models"
+    # assert: cloud OpenAI embeddings on their own endpoint + key file (forced)
+    assert values["BETTERAI_EMBEDDING_PROVIDER"] == "openai"
+    assert values["BETTERAI_EMBEDDING_MODEL"] == "text-embedding-3-small"
+    assert values["BETTERAI_EMBEDDING_DIM"] == "1536"
+    assert values["BETTERAI_EMBEDDING_BASE_URL"] == "https://api.openai.com/v1"
+    assert values["BETTERAI_EMBEDDING_API_KEY_FILE"] == "/data/openai-key"
 
 
-def test_embedding_provider_and_dim_are_overridable_for_hosted() -> None:
-    # arrange / act: switch to a hosted 1536-dim endpoint
+def test_embedding_endpoint_is_overridable_but_key_file_is_forced() -> None:
+    # arrange / act: a user may point embeddings elsewhere, but the key-file path
+    # is a container internal the installer owns
     overrides = {
         **JUDGE_OVERRIDE,
-        "BETTERAI_EMBEDDING_PROVIDER": "openai",
-        "BETTERAI_EMBEDDING_MODEL": "text-embedding-3-small",
-        "BETTERAI_EMBEDDING_DIM": "1536",
+        "BETTERAI_EMBEDDING_BASE_URL": "https://azure.example/v1",
+        "BETTERAI_EMBEDDING_API_KEY_FILE": "/hack",
     }
     values = install_env_values("/home/fixture", overrides=overrides)
     # assert
-    assert values["BETTERAI_EMBEDDING_PROVIDER"] == "openai"
-    assert values["BETTERAI_EMBEDDING_DIM"] == "1536"
+    assert values["BETTERAI_EMBEDDING_BASE_URL"] == "https://azure.example/v1"
+    assert values["BETTERAI_EMBEDDING_API_KEY_FILE"] == "/data/openai-key"

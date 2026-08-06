@@ -83,19 +83,29 @@ def make_vectorizer(settings: Settings) -> BaseVectorizer:
 
 
 def _openai_vectorizer(settings: Settings) -> OpenAITextVectorizer:
-    key_path = Path(settings.openrouter_api_key_file)
+    # Embeddings can use a different endpoint/key than chat (OpenRouter can't
+    # embed); empty embedding_* falls back to the chat base-url/key.
+    base_url = settings.embedding_base_url or settings.openrouter_base_url
+    key_file = settings.embedding_api_key_file or settings.openrouter_api_key_file
+    key_path = Path(key_file)
     key = key_path.read_text().strip() if key_path.exists() else ""
     if not key:
         raise Errors.token_missing(str(key_path))
     return OpenAITextVectorizer(
         model=settings.embedding_model,
-        api_config={"api_key": key, "base_url": settings.openrouter_base_url},
+        api_config={"api_key": key, "base_url": base_url},
         dtype=VECTOR_DTYPE,
     )
 
 
 def _local_vectorizer(settings: Settings) -> CustomTextVectorizer:
-    from fastembed import TextEmbedding
+    try:
+        from fastembed import TextEmbedding
+    except ImportError as exc:
+        raise Errors.embedding_provider(
+            "provider 'local' needs the local-embeddings extra: "
+            "pip install betterai[local-embeddings] (or use provider=openai)"
+        ) from exc
 
     # cache_dir=None lets fastembed use its default; the container pins it to the
     # mounted /data/models volume via FASTEMBED_CACHE_PATH so the download persists.

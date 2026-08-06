@@ -30,6 +30,8 @@ def build_settings(**overrides) -> Settings:
         openrouter_api_key_file="/secrets/openrouter-key",
         embedding_provider="openai",
         embedding_model="openai/text-embedding-3-small",
+        embedding_base_url="",
+        embedding_api_key_file="",
         openrouter_agent_model="openai/gpt-test",
         prompt_improver_model="off",
         embedding_dim=EMBEDDING_DIM,

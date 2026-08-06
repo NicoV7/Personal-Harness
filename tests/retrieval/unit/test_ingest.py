@@ -248,3 +248,69 @@ class TestVectorizerProvider:
         # act / assert: the provider seam wraps any load/probe failure as BAI-604
         with pytest.raises(EmbeddingProviderError):
             ingest_module.make_vectorizer(build_settings(embedding_provider="local"))
+
+    def test_openai_vectorizer_uses_the_embedding_endpoint_and_key(self, monkeypatch, tmp_path):
+        # arrange: capture what OpenAITextVectorizer is built with
+        captured: dict = {}
+
+        class FakeOAI:
+            def __init__(self, model, api_config, dtype):
+                captured.update(api_config, model=model)
+
+        monkeypatch.setattr(ingest_module, "OpenAITextVectorizer", FakeOAI)
+        key_file = tmp_path / "openai-key"
+        key_file.write_text("sk-openai\n")
+        settings = build_settings(
+            embedding_provider="openai",
+            embedding_model="text-embedding-3-small",
+            embedding_base_url="https://api.openai.com/v1",
+            embedding_api_key_file=str(key_file),
+        )
+        # act
+        ingest_module.make_vectorizer(settings)
+        # assert: embeddings use their own endpoint + key, not the chat provider's
+        assert captured["base_url"] == "https://api.openai.com/v1"
+        assert captured["api_key"] == "sk-openai"
+        assert captured["model"] == "text-embedding-3-small"
+
+    def test_openai_vectorizer_falls_back_to_the_chat_endpoint_when_unset(
+        self, monkeypatch, tmp_path
+    ):
+        # arrange
+        captured: dict = {}
+        monkeypatch.setattr(
+            ingest_module,
+            "OpenAITextVectorizer",
+            lambda model, api_config, dtype: captured.update(api_config),
+        )
+        chat_key = tmp_path / "chat-key"
+        chat_key.write_text("sk-chat\n")
+        settings = build_settings(
+            embedding_provider="openai",
+            embedding_base_url="",
+            embedding_api_key_file="",
+            openrouter_base_url="https://chat.example/v1",
+            openrouter_api_key_file=str(chat_key),
+        )
+        # act
+        ingest_module.make_vectorizer(settings)
+        # assert: empty embedding endpoint reuses the chat base-url + key
+        assert captured["base_url"] == "https://chat.example/v1"
+        assert captured["api_key"] == "sk-chat"
+
+    def test_local_without_the_extra_raises_a_typed_actionable_error(self, monkeypatch):
+        # arrange: simulate fastembed not installed
+        import builtins
+
+        real_import = builtins.__import__
+
+        def fake_import(name, *args, **kwargs):
+            if name == "fastembed":
+                raise ImportError("No module named 'fastembed'")
+            return real_import(name, *args, **kwargs)
+
+        monkeypatch.setattr(builtins, "__import__", fake_import)
+        # act / assert
+        with pytest.raises(EmbeddingProviderError) as excinfo:
+            ingest_module.make_vectorizer(build_settings(embedding_provider="local"))
+        assert "local-embeddings" in str(excinfo.value)

@@ -9,7 +9,6 @@ dependencies = [
     "redisvl>=0.23,<0.24",
     "redis>=7.1",
     "openai>=1.40",
-    "fastembed>=0.7,<0.8",
     "psycopg[binary,pool]>=3.3,<4",
     "httpx>=0.27",
     "beautifulsoup4>=4.12",
@@ -22,6 +21,9 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8.2", "pytest-asyncio>=0.23"]
+# Local in-process embeddings (fastembed pulls onnxruntime, ~250MB). Optional so
+# the default image stays lean; the `local` provider needs this extra installed.
+local-embeddings = ["fastembed>=0.7,<0.8"]
 
 [project.scripts]
 betterai = "app.cli:main"
