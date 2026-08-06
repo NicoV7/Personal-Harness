@@ -20,6 +20,9 @@ eval-output/install-smoke/
 AGENTS.md
 n8nac-config.json
 workflows/
+# ...but not GitHub Actions (the bare rule above would swallow them).
+!.github/workflows/
+!.github/workflows/*
 
 # Python
 .venv/
