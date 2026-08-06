@@ -10,6 +10,8 @@ typed BAI-6xx errors whose message says how to recover.
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import inspect
 import json
 import logging
@@ -252,9 +254,18 @@ def _progress_fn(ctx: Any) -> ProgressFn:
 def _lifespan(http_app: Any, deps: Deps) -> Any:
     @asynccontextmanager
     async def lifespan(app: Any) -> Any:
-        await _index_corpus_once(deps)
         async with http_app.lifespan(app):
-            yield
+            # Index in the BACKGROUND so startup completes immediately and /health
+            # serves right away: local embedding models download/warm on first use,
+            # which must not block the healthcheck. Queries return BAI-601 until the
+            # index lands (same as any empty-index state).
+            index_task = asyncio.create_task(_index_corpus_once(deps))
+            try:
+                yield
+            finally:
+                index_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError, BetterAIError):
+                    await index_task
 
     return lifespan
 

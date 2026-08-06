@@ -88,6 +88,17 @@ starts Docker, and handles bearer/provider secrets.
     installer defaults, `.env.example`, every test fixture/builder, and the docs
     all move together — a half-migrated rename leaves the suite red and the example
     file lying about the schema.
+12. Make the env file the config surface. The generated `.env` holds every value
+    (including the port) with a default; the installer applies the user `.env`/CLI
+    overrides, then FORCES container internals last (data paths, `redis://redis`,
+    `postgres` DSN host, generated secrets) so a user file can tune ports/models but
+    never break the `/data` layout or DB auth. Explicit CLI flags win over the file;
+    the file wins over defaults. Tunable ports must be honored end-to-end: compose
+    interpolates `${BETTERAI_MCP_PORT}`, the container healthcheck reads it from the
+    env, and host tooling (CLI client, bridge, hook scripts, UI proxy) reads the port
+    back from the installed `.env` — never a hardcoded `7777`. Ship only the
+    user-facing surface in `.env.example`; keep container internals and any host-dev
+    paths out of it.
 
 ## What good looks like
 

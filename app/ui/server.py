@@ -17,7 +17,7 @@ import webbrowser
 from pathlib import Path
 
 from app.errors import BetterAIError, Errors
-from app.installer.install_env import MCP_PORT, SERVER_HOST, betterai_root
+from app.installer.install_env import SERVER_HOST, betterai_root, installed_port
 from app.ui.local_api import local_routes
 from app.ui.setup_api import setup_routes, write_heartbeat
 
@@ -35,7 +35,7 @@ def build_ui_app(user_home: str, upstream: str | None = None):
     from starlette.routing import Mount, Route
     from starlette.staticfiles import StaticFiles
 
-    base_url = upstream or f"http://{SERVER_HOST}:{MCP_PORT}"
+    base_url = upstream or f"http://{SERVER_HOST}:{installed_port(user_home)}"
     token_path = Path(betterai_root(user_home)) / "token"
 
     async def proxy(request) -> Response:

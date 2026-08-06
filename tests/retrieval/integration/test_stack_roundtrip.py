@@ -131,7 +131,7 @@ class TestStackRoundtrip:
         conn = pg.connect(stack_settings.postgres_dsn)
         try:
             stored = pg.fetch_indexed(
-                conn, artifact.id, stack_settings.openrouter_embedding_model
+                conn, artifact.id, stack_settings.embedding_model
             )
         finally:
             conn.close()

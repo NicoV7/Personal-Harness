@@ -188,3 +188,25 @@ class TestKeywordsText:
         keywords = ingest_module.keywords_text(artifact)
         # assert
         assert keywords == "maintainability STANDARDS"
+
+
+class TestVectorizerProvider:
+    def test_make_vectorizer_dispatches_on_provider(self, monkeypatch):
+        # arrange: stub both backends so no model loads / network call happens
+        monkeypatch.setattr(ingest_module, "_local_vectorizer", lambda s: "LOCAL")
+        monkeypatch.setattr(ingest_module, "_openai_vectorizer", lambda s: "OPENAI")
+        # act / assert
+        assert ingest_module.make_vectorizer(build_settings(embedding_provider="local")) == "LOCAL"
+        assert (
+            ingest_module.make_vectorizer(build_settings(embedding_provider="openai")) == "OPENAI"
+        )
+
+    def test_backend_failure_becomes_typed_embedding_error(self, monkeypatch):
+        # arrange
+        def boom(_settings):
+            raise RuntimeError("model download failed")
+
+        monkeypatch.setattr(ingest_module, "_local_vectorizer", boom)
+        # act / assert: the provider seam wraps any load/probe failure as BAI-604
+        with pytest.raises(EmbeddingProviderError):
+            ingest_module.make_vectorizer(build_settings(embedding_provider="local"))

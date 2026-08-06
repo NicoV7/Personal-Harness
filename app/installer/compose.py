@@ -18,7 +18,6 @@ import yaml
 
 from app.installer.install_env import (
     DOCKER_SOCK,
-    MCP_PORT,
     POSTGRES_IMAGE,
     REDIS_IMAGE,
     betterai_root,
@@ -54,7 +53,9 @@ def _betterai_service(root: str) -> dict:
         # postgres password), so the image ref lives in one place: the `.env`.
         "image": "${BETTERAI_IMAGE}",
         "networks": [EDGE_NETWORK, INTERNAL_NETWORK],
-        "ports": [f"127.0.0.1:{MCP_PORT}:{MCP_PORT}"],
+        # Port interpolated from .env (like the image/password), so a custom
+        # BETTERAI_MCP_PORT publishes and probes correctly without re-rendering.
+        "ports": ["127.0.0.1:${BETTERAI_MCP_PORT}:${BETTERAI_MCP_PORT}"],
         "volumes": [f"{root}:/data:rw", f"{DOCKER_SOCK}:{DOCKER_SOCK}:ro"],
         "env_file": [".env"],
         # Setup tools (run_setup, harness_*) reach the host UI server on
@@ -71,15 +72,18 @@ def _betterai_service(root: str) -> dict:
             "interval": "30s",
             "timeout": "3s",
             "retries": 3,
-            "start_period": "15s",
+            # Generous first-boot window: a local embedding model downloads once
+            # (sync) on the first background index; cached on /data/models after.
+            "start_period": "90s",
         },
         "restart": "unless-stopped",
     }
 
 
 _HEALTH_PROBE = (
-    "import sys, urllib.request; "
-    f"sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:{MCP_PORT}/health')"
+    "import os, sys, urllib.request; "
+    "port = os.environ['BETTERAI_MCP_PORT']; "
+    "sys.exit(0 if urllib.request.urlopen(f'http://127.0.0.1:{port}/health')"
     ".status == 200 else 1)"
 )
 

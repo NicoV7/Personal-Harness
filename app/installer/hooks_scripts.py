@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from app.installer.install_env import MCP_PORT, betterai_root
+from app.installer.install_env import betterai_root, installed_port
 
 HOOK_NAMES = (
     "user-prompt-submit",
@@ -68,11 +68,12 @@ def write_hook_scripts(home: str) -> list[str]:
     """Write all five scripts, mode 0755; returns the written paths."""
     hooks_dir = Path(betterai_root(home)) / "hooks"
     hooks_dir.mkdir(parents=True, exist_ok=True)
+    port = installed_port(home)  # resolved from the just-written .env
     written: list[str] = []
     for name in HOOK_NAMES:
         extra = _PLAN_CONTENT_SNIPPET if name == "post-tool-use" else ""
         path = hooks_dir / name
-        path.write_text(_SCRIPT_TEMPLATE.format(name=name, port=MCP_PORT, extra=extra))
+        path.write_text(_SCRIPT_TEMPLATE.format(name=name, port=port, extra=extra))
         path.chmod(0o755)
         written.append(str(path))
     return written

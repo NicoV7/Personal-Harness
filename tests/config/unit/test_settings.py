@@ -15,7 +15,8 @@ FULL_ENV = {
     "BETTERAI_POSTGRES_DSN": "postgresql://betterai:secret@postgres:5432/betterai",
     "BETTERAI_OPENROUTER_BASE_URL": "https://openrouter.example/api/v1",
     "BETTERAI_OPENROUTER_API_KEY_FILE": "/data/openrouter-key",
-    "BETTERAI_OPENROUTER_EMBEDDING_MODEL": "provider/embed-model",
+    "BETTERAI_EMBEDDING_PROVIDER": "openai",
+    "BETTERAI_EMBEDDING_MODEL": "provider/embed-model",
     "BETTERAI_OPENROUTER_AGENT_MODEL": "provider/judge-model",
     "BETTERAI_PROMPT_IMPROVER_MODEL": "provider/improver-model",
     "BETTERAI_EMBEDDING_DIM": "384",
@@ -97,6 +98,15 @@ class TestFromEnv:
         # act / assert
         with pytest.raises(ConfigInvalidError):
             Settings.from_env(env)
+
+    def test_unknown_embedding_provider_raises_bai_121(self):
+        # arrange
+        env = dict(FULL_ENV)
+        env["BETTERAI_EMBEDDING_PROVIDER"] = "huggingface"
+        # act / assert
+        with pytest.raises(ConfigInvalidError) as excinfo:
+            Settings.from_env(env)
+        assert "BETTERAI_EMBEDDING_PROVIDER" in str(excinfo.value)
 
     def test_skill_sources_rejects_malformed_json(self):
         # arrange
