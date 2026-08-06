@@ -108,6 +108,21 @@ class TestFromEnv:
             Settings.from_env(env)
         assert "BETTERAI_EMBEDDING_PROVIDER" in str(excinfo.value)
 
+    def test_embedding_endpoint_keys_are_optional_and_read_when_present(self):
+        # arrange: absent -> "" (fall back to the chat endpoint in the vectorizer)
+        settings = Settings.from_env(dict(FULL_ENV))
+        # assert
+        assert settings.embedding_base_url == ""
+        assert settings.embedding_api_key_file == ""
+        # arrange: present -> read through for a decoupled (OpenAI) embedding endpoint
+        env = dict(FULL_ENV)
+        env["BETTERAI_EMBEDDING_BASE_URL"] = "https://api.openai.com/v1"
+        env["BETTERAI_EMBEDDING_API_KEY_FILE"] = "/data/openai-key"
+        settings = Settings.from_env(env)
+        # assert
+        assert settings.embedding_base_url == "https://api.openai.com/v1"
+        assert settings.embedding_api_key_file == "/data/openai-key"
+
     def test_skill_sources_rejects_malformed_json(self):
         # arrange
         env = dict(FULL_ENV)

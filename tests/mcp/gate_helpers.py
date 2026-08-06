@@ -36,6 +36,8 @@ def make_settings(tmp_path: Path, **overrides) -> Settings:
         "openrouter_api_key_file": str(tmp_path / "openrouter.key"),
         "embedding_provider": "openai",
         "embedding_model": "openai/text-embedding-3-small",
+        "embedding_base_url": "",
+        "embedding_api_key_file": "",
         "openrouter_agent_model": "test/judge-model",
         "prompt_improver_model": "off",
         "embedding_dim": 1536,

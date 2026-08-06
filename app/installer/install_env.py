@@ -117,12 +117,14 @@ def install_env_values(
         "BETTERAI_MCP_PORT": str(MCP_PORT),
         "BETTERAI_OPENROUTER_BASE_URL": "https://openrouter.ai/api/v1",
         "BETTERAI_OPENROUTER_AGENT_MODEL": DEFAULT_AGENT_MODEL,
-        # Local (fastembed, in-process) embeddings by default: no external
-        # embeddings API, so a keys-only install indexes offline. Switch to
-        # "openai" with a 1536-dim model to use a hosted endpoint.
-        "BETTERAI_EMBEDDING_PROVIDER": "local",
-        "BETTERAI_EMBEDDING_MODEL": "BAAI/bge-base-en-v1.5",
-        "BETTERAI_EMBEDDING_DIM": "768",
+        # Cloud embeddings via OpenAI by default (vectors are stored locally in
+        # PG+redis). OpenRouter can't embed, so embeddings get their own endpoint,
+        # independent of the chat base-url. Switch to "local" (fastembed, the
+        # local-embeddings extra) for an offline embedder.
+        "BETTERAI_EMBEDDING_PROVIDER": "openai",
+        "BETTERAI_EMBEDDING_MODEL": "text-embedding-3-small",
+        "BETTERAI_EMBEDDING_DIM": "1536",
+        "BETTERAI_EMBEDDING_BASE_URL": "https://api.openai.com/v1",
         "BETTERAI_HYBRID_FUSION": "rrf",
         "BETTERAI_HYBRID_ALPHA": "0.7",
         "BETTERAI_SIMILARITY_THRESHOLD": "0.35",
@@ -160,6 +162,9 @@ def install_env_values(
             "BETTERAI_POSTGRES_PASSWORD": password,
             "BETTERAI_POSTGRES_DSN": f"postgresql://betterai:{password}@postgres:5432/betterai",
             "BETTERAI_OPENROUTER_API_KEY_FILE": f"{CONTAINER_DATA}/openrouter-key",
+            # Embedding provider's key file (OpenAI); the installer writes it from
+            # --openai-key / BETTERAI_OPENAI_API_KEY (or reuses the chat key).
+            "BETTERAI_EMBEDDING_API_KEY_FILE": f"{CONTAINER_DATA}/openai-key",
             "BETTERAI_COMPOSE_FILE": f"{CONTAINER_DATA}/docker-compose.yml",
             "BETTERAI_DOCKER_SOCK": DOCKER_SOCK,
             # Local embedding model cache on the mounted volume: fastembed

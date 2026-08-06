@@ -50,6 +50,7 @@ def perform_install(
     judge_model: str = "",
     openrouter_key_file: str = "",
     openrouter_key: str = "",
+    openai_key: str = "",
     run_client_exec: bool,
     prompt_improver_model: str = "",
     with_default_skills: bool = False,
@@ -73,16 +74,19 @@ def perform_install(
     root = Path(betterai_root(user_home))
     env_path = root / ".env"
     existing = read_env(env_path) if env_path.exists() else None
-    file_overrides, file_key = _read_env_file_overrides(env_file)
+    file_overrides, file_key, file_openai_key = _read_env_file_overrides(env_file)
     step("writing directories")
     for subdir in _SUBDIRS:
         (root / subdir).mkdir(parents=True, exist_ok=True)
     step("seeding built-in skills")
     seed_builtin_corpus(str(root))
-    step("writing token and OpenRouter key")
+    step("writing token and provider keys")
     _write_token(root / "token")
     key = _resolve_openrouter_key(openrouter_key, openrouter_key_file, file_key)
     write_private(root / "openrouter-key", key + "\n")
+    # Embedding provider key (OpenAI); reuse the chat key when none is given so a
+    # single-provider (all-OpenAI) install still needs only one key.
+    write_private(root / "openai-key", _resolve_openai_key(openai_key, file_openai_key, key) + "\n")
     step("rendering .env")
     # Explicit flags win over the env file; both layer over install_env defaults.
     cli_overrides = {
@@ -137,6 +141,9 @@ def install(
     openrouter_key_file: str = typer.Option(
         "", "--openrouter-key-file", help="Path to a file containing your OpenRouter API key"
     ),
+    openai_key: str = typer.Option(
+        "", "--openai-key", help="OpenAI API key for embeddings; empty reuses the OpenRouter key"
+    ),
     prompt_improver_model: str = typer.Option(
         "",
         "--prompt-improver-model",
@@ -179,6 +186,7 @@ def install(
             judge_model=judge_model,
             openrouter_key=openrouter_key,
             openrouter_key_file=openrouter_key_file,
+            openai_key=openai_key,
             run_client_exec=os.environ.get("BETTERAI_SKIP_CLIENT_EXEC") != "1",
             prompt_improver_model=prompt_improver_model,
             with_default_skills=with_default_skills,
@@ -538,16 +546,29 @@ def _resolve_openrouter_key(inline: str, key_file: str, env_file_key: str = "") 
     )
 
 
-def _read_env_file_overrides(env_file: str) -> tuple[dict[str, str], str]:
-    """Parse the user config-surface `.env`: return (settings overrides, api key).
-    The key is popped out so it never lands in the generated `.env` as a value."""
+def _read_env_file_overrides(env_file: str) -> tuple[dict[str, str], str, str]:
+    """Parse the user config-surface `.env`: return (settings overrides, chat key,
+    openai embedding key). Keys are popped so they never land in the generated
+    `.env` as values."""
     if not env_file:
-        return {}, ""
+        return {}, "", ""
     source = Path(env_file).expanduser()
     if not source.is_file():
         raise Errors.config_invalid("--env-file", f"no such file: {env_file}")
     overrides = read_env(source)
-    return overrides, overrides.pop("BETTERAI_OPENROUTER_API_KEY", "")
+    chat_key = overrides.pop("BETTERAI_OPENROUTER_API_KEY", "")
+    openai_key = overrides.pop("BETTERAI_OPENAI_API_KEY", "")
+    return overrides, chat_key, openai_key
+
+
+def _resolve_openai_key(inline: str, env_file_key: str, fallback: str) -> str:
+    """Embedding provider (OpenAI) key. Precedence: --openai-key > the --env-file's
+    BETTERAI_OPENAI_API_KEY > the process env var > the chat key (single-provider
+    all-OpenAI install). Never fails: embeddings can always fall back to the chat key."""
+    for candidate in (inline, env_file_key, os.environ.get("BETTERAI_OPENAI_API_KEY", ""), fallback):
+        if candidate.strip():
+            return candidate.strip()
+    return fallback
 
 
 def _read_key_file(source: str) -> str:

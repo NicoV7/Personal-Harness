@@ -78,7 +78,14 @@ REQUIRED_KEYS = (
 # Present-but-unset is allowed only for keys whose absence is a meaningful
 # state, never a hidden default. BETTERAI_ALLOWED_HOSTS unset means "derive
 # from bind host + port".
-OPTIONAL_KEYS = ("BETTERAI_ALLOWED_HOSTS",)
+# Embedding endpoint keys are optional: unset means "reuse the chat base-url/key"
+# (single-provider install). Set them to point embeddings at a different provider
+# than chat (e.g. chat via OpenRouter, embeddings via OpenAI).
+OPTIONAL_KEYS = (
+    "BETTERAI_ALLOWED_HOSTS",
+    "BETTERAI_EMBEDDING_BASE_URL",
+    "BETTERAI_EMBEDDING_API_KEY_FILE",
+)
 
 
 @dataclass(frozen=True)
@@ -125,6 +132,8 @@ class Settings:
     openrouter_api_key_file: str
     embedding_provider: str  # "local" (in-process fastembed) | "openai" (hosted endpoint)
     embedding_model: str  # fastembed model id for local, OpenAI model id for openai
+    embedding_base_url: str  # "" falls back to openrouter_base_url (chat endpoint)
+    embedding_api_key_file: str  # "" falls back to openrouter_api_key_file (chat key)
     openrouter_agent_model: str
     prompt_improver_model: str  # "off" disables prompt expansion explicitly
     embedding_dim: int
@@ -162,6 +171,8 @@ class Settings:
             openrouter_api_key_file=env["BETTERAI_OPENROUTER_API_KEY_FILE"],
             embedding_provider=_choice(env, "BETTERAI_EMBEDDING_PROVIDER", EMBEDDING_PROVIDERS),
             embedding_model=env["BETTERAI_EMBEDDING_MODEL"],
+            embedding_base_url=env.get("BETTERAI_EMBEDDING_BASE_URL", ""),
+            embedding_api_key_file=env.get("BETTERAI_EMBEDDING_API_KEY_FILE", ""),
             openrouter_agent_model=env["BETTERAI_OPENROUTER_AGENT_MODEL"],
             prompt_improver_model=env["BETTERAI_PROMPT_IMPROVER_MODEL"],
             embedding_dim=_int(env, "BETTERAI_EMBEDDING_DIM"),

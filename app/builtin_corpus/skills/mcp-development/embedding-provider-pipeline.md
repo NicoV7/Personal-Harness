@@ -40,9 +40,16 @@ skill match, so treat provider/model/dimension as one coupled unit.
    seam — both ingest and query (`search.py`) route through it. Add a backend by
    branching there, never by constructing a vectorizer elsewhere.
 2. Dispatch on `settings.embedding_provider` (`BETTERAI_EMBEDDING_PROVIDER`,
-   choice `local | openai`). `local` = in-process fastembed via redisvl
-   `CustomTextVectorizer` (no external API — a keys-only install indexes offline);
-   `openai` = `OpenAITextVectorizer` against an OpenAI-compatible endpoint.
+   choice `local | openai`, default **openai**). `openai` = `OpenAITextVectorizer`
+   against an OpenAI-compatible endpoint (cloud-computed, vectors stored locally in
+   PG+redis — RAG needs ONLY this provider, chat is separate). `local` = in-process
+   fastembed via `CustomTextVectorizer`; fastembed is an **optional extra**
+   (`pip install betterai[local-embeddings]`), NOT in the default image, so the
+   lazy import raises an actionable BAI-604 when missing.
+2a. Chat and embedding endpoints are **independent**: `_openai_vectorizer` uses
+   `embedding_base_url`/`embedding_api_key_file` when set, else falls back to the
+   chat `openrouter_base_url`/key. OpenRouter does NOT serve embeddings, so a split
+   install runs chat on OpenRouter and embeddings on OpenAI with a separate key.
 3. Build the model **lazily** (inside `make_vectorizer`, called per operation) so
    it spins up on demand, and wrap construction in
    `try/except -> Errors.embedding_provider` (BAI-604): fastembed downloads the

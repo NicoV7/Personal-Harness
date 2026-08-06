@@ -103,7 +103,6 @@ version = "0.8.0"
 source = { editable = "." }
 dependencies = [
     { name = "beautifulsoup4" },
-    { name = "fastembed" },
     { name = "fastmcp" },
     { name = "httpx" },
     { name = "openai" },
@@ -122,11 +121,14 @@ dev = [
     { name = "pytest" },
     { name = "pytest-asyncio" },
 ]
+local-embeddings = [
+    { name = "fastembed" },
+]
 
 [package.metadata]
 requires-dist = [
     { name = "beautifulsoup4", specifier = ">=4.12" },
-    { name = "fastembed", specifier = ">=0.7,<0.8" },
+    { name = "fastembed", marker = "extra == 'local-embeddings'", specifier = ">=0.7,<0.8" },
     { name = "fastmcp", specifier = ">=3.4,<4" },
     { name = "httpx", specifier = ">=0.27" },
     { name = "openai", specifier = ">=1.40" },
@@ -141,7 +143,7 @@ requires-dist = [
     { name = "typer", specifier = ">=0.12" },
     { name = "uvicorn", specifier = ">=0.30" },
 ]
-provides-extras = ["dev"]
+provides-extras = ["dev", "local-embeddings"]
 
 [[package]]
 name = "cachetools"
