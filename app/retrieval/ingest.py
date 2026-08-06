@@ -99,8 +99,14 @@ def _local_vectorizer(settings: Settings) -> CustomTextVectorizer:
 
     # cache_dir=None lets fastembed use its default; the container pins it to the
     # mounted /data/models volume via FASTEMBED_CACHE_PATH so the download persists.
+    # threads from OMP_NUM_THREADS: an explicit onnxruntime intra-op count so a VM
+    # that misdetects the CPU can't spawn an all-cores thread storm. Unset (host
+    # dev) -> None -> fastembed's own default.
+    omp = os.environ.get("OMP_NUM_THREADS")
     model = TextEmbedding(
-        model_name=settings.embedding_model, cache_dir=os.environ.get("FASTEMBED_CACHE_PATH")
+        model_name=settings.embedding_model,
+        cache_dir=os.environ.get("FASTEMBED_CACHE_PATH"),
+        threads=int(omp) if omp else None,
     )
 
     def embed_many(texts: list[str], **_kwargs) -> list[list[float]]:

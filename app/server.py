@@ -275,7 +275,7 @@ async def _index_corpus_once(deps: Deps) -> None:
     path is `betterai start` + `betterai index`, prompted per query by
     BAI-601 until the stack is back."""
     try:
-        summary = await deps.pipeline.index_corpus(deps.corpus.read())
+        summary = await asyncio.to_thread(_index_corpus_blocking, deps)
     except BetterAIError as exc:
         logger.error(
             "boot corpus index FAILED [%s]: %s -- queries will fail until "
@@ -285,3 +285,11 @@ async def _index_corpus_once(deps: Deps) -> None:
         )
         return
     logger.info("boot corpus index complete: %s", summary)
+
+
+def _index_corpus_blocking(deps: Deps) -> dict:
+    # index_corpus is async but does only sync CPU work (fastembed embed, pg,
+    # redis). Run it in a worker thread with its own loop so a local embedding
+    # model download/embed never blocks the main event loop -- otherwise /health
+    # cannot serve during boot indexing and the container is marked unhealthy.
+    return asyncio.run(deps.pipeline.index_corpus(deps.corpus.read()))

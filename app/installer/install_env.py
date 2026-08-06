@@ -165,6 +165,10 @@ def install_env_values(
             # Local embedding model cache on the mounted volume: fastembed
             # downloads the model once here and reuses it across restarts.
             "FASTEMBED_CACHE_PATH": f"{CONTAINER_DATA}/models",
+            # Cap onnxruntime threads: in a container/VM it can misdetect the CPU
+            # ("Unknown CPU vendor") and spawn ~all-cores threads, thrashing the
+            # embed. An explicit count overrides that auto-sizing.
+            "OMP_NUM_THREADS": "4",
         }
     )
     if not values.get("BETTERAI_PROMPT_IMPROVER_MODEL"):
