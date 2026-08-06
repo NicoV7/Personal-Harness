@@ -167,6 +167,7 @@ def ingest(
     vectorizer: BaseVectorizer,
     index: SearchIndex,
     settings: Settings,
+    rebuild: bool = False,
 ) -> dict:
     batch = [a for a in artifacts if a.artifact_type in INDEXED_ARTIFACT_TYPES]
     model = settings.embedding_model
@@ -178,7 +179,7 @@ def ingest(
             pg.upsert_artifact(conn, artifact, embeddings[artifact.id], model)
     finally:
         conn.close()
-    _load_redis(index, batch, embeddings)
+    _load_redis(index, batch, embeddings, rebuild=rebuild)
     return {"indexed": len(fresh), "skipped": len(batch) - len(fresh), "total": len(batch)}
 
 
@@ -210,7 +211,9 @@ def embed_many(vectorizer, texts: list[str], dim: int) -> list[list[float]]:
     return [[float(value) for value in vector] for vector in vectors]
 
 
-def _load_redis(index: SearchIndex, batch: list[Artifact], embeddings: dict) -> None:
+def _load_redis(
+    index: SearchIndex, batch: list[Artifact], embeddings: dict, *, rebuild: bool = False
+) -> None:
     records = [
         {
             "id": artifact.id,
@@ -228,7 +231,12 @@ def _load_redis(index: SearchIndex, batch: list[Artifact], embeddings: dict) -> 
         for artifact in batch
     ]
     try:
-        if not index.exists():
+        if rebuild and index.exists():
+            # Full reindex: drop + recreate so a changed embedding dimension (e.g.
+            # after switching BETTERAI_EMBEDDING_PROVIDER) rebuilds the schema
+            # instead of failing to load new-dim vectors into the old index.
+            index.create(overwrite=True, drop=True)
+        elif not index.exists():
             index.create()
         if records:
             index.load(records, id_field="id")

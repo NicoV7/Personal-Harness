@@ -106,8 +106,14 @@ class Retrieval:
         return results
 
     async def index_corpus(self, artifacts: list[Artifact]) -> dict:
+        # rebuild=True: a full reindex recreates the index so a provider/dim switch
+        # takes effect (the old-dim index would otherwise reject the new vectors).
         summary = ingest(
-            artifacts, vectorizer=self._get_vectorizer(), index=self._index, settings=self._settings
+            artifacts,
+            vectorizer=self._get_vectorizer(),
+            index=self._index,
+            settings=self._settings,
+            rebuild=True,
         )
         self._remember(artifacts)
         return summary

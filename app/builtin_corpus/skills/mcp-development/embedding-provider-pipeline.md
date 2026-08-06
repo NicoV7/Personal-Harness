@@ -57,7 +57,9 @@ skill match, so treat provider/model/dimension as one coupled unit.
    Never bake the model into the image.
 6. A provider/model/dimension change requires a **reindex** (`betterai index`)
    because the redis/pg vector schema is created at `embedding_dim` and stored
-   vectors are model-specific.
+   vectors are model-specific. A full reindex (`index_corpus` → `ingest(rebuild=True)`)
+   drops+recreates the redis index so a changed dimension takes effect — no manual
+   index clear needed; incremental `index_artifact` never recreates.
 
 ## What good looks like
 

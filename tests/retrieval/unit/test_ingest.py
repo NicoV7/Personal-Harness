@@ -30,12 +30,16 @@ class FakeIndex:
     def __init__(self) -> None:
         self.loaded: list[dict] = []
         self.created = False
+        self.recreated = False
 
     def exists(self) -> bool:
         return self.created
 
-    def create(self) -> None:
+    def create(self, overwrite: bool = False, drop: bool = False) -> None:
         self.created = True
+        if overwrite and drop:  # full-reindex recreate: old docs are dropped
+            self.recreated = True
+            self.loaded = []
 
     def load(self, records, id_field="id"):
         self.loaded.extend(records)
@@ -188,6 +192,40 @@ class TestKeywordsText:
         keywords = ingest_module.keywords_text(artifact)
         # assert
         assert keywords == "maintainability STANDARDS"
+
+
+class TestRebuild:
+    def test_full_reindex_recreates_index_so_a_dim_change_takes_effect(
+        self, settings, pg_boundary
+    ):
+        # arrange: an index already exists (e.g. built at the previous dimension)
+        index = FakeIndex()
+        index.created = True
+        # act: the index_corpus path passes rebuild=True
+        ingest(
+            [build_artifact("fail-loud-no-retries")],
+            vectorizer=FakeVectorizer(),
+            index=index,
+            settings=settings,
+            rebuild=True,
+        )
+        # assert: dropped + recreated, then the fresh records loaded
+        assert index.recreated
+        assert index.loaded and index.loaded[0]["id"] == "fail-loud-no-retries"
+
+    def test_incremental_index_never_recreates_the_index(self, settings, pg_boundary):
+        # arrange
+        index = FakeIndex()
+        index.created = True
+        # act: default (index_artifact) path — rebuild is False
+        ingest(
+            [build_artifact("write-scoped-plan")],
+            vectorizer=FakeVectorizer(),
+            index=index,
+            settings=settings,
+        )
+        # assert
+        assert not index.recreated
 
 
 class TestVectorizerProvider:
