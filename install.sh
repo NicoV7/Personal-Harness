@@ -38,4 +38,14 @@ uv tool install --force --from "${REPO_DIR}" betterai
 echo "Running betterai install (writes ~/.betterai: token, .env, compose, hooks, adapters) ..."
 betterai install "$@"
 
+# Build the image locally so `betterai start` uses it without pulling: docker
+# compose prefers a present local tag, so a source install needs no registry
+# access or `docker login` (essential when the published image is private).
+# Opt out with BETTERAI_SKIP_BUILD=1 to pull the published image instead.
+if [ "${BETTERAI_SKIP_BUILD:-}" != "1" ]; then
+  IMAGE="$(grep -m1 '^BETTERAI_IMAGE=' "$HOME/.betterai/.env" | cut -d= -f2-)"
+  echo "Building the container image locally (${IMAGE}) — no registry pull needed ..."
+  docker build -t "${IMAGE}" "${REPO_DIR}"
+fi
+
 echo "Done. Next: 'betterai start' to bring up the stack, 'betterai index' to ingest the corpus, then 'betterai doctor'."

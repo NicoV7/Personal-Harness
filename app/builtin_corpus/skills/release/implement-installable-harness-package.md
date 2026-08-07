@@ -107,6 +107,12 @@ starts Docker, and handles bearer/provider secrets.
     The GHCR package must be **public** for the installer's anonymous `docker pull`
     (one-time visibility setting). "Works on my machine" = you `docker build`-ed
     locally; a fresh `betterai start` pulls, so an unpublished image is a hard blocker.
+14. For a source install, build the image locally so the registry is optional. `install.sh`
+    runs `docker build -t "$BETTERAI_IMAGE" "$REPO_DIR"` after `betterai install`; docker
+    compose prefers a present local tag and only pulls when it's missing, so `betterai start`
+    then needs no registry access or `docker login` — the only reliable path when the published
+    package is private. Publishing stays the fast path (`BETTERAI_SKIP_BUILD=1` to pull instead),
+    not a hard requirement.
 
 ## What good looks like
 

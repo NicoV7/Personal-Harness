@@ -87,12 +87,13 @@ stop` (`compose down`, data kept) → `rm -rf ~/.betterai` →
 Requirements: Docker (compose v2), [uv](https://docs.astral.sh/uv/), an
 OpenRouter API key (written to `~/.betterai/openrouter-key`).
 
-The container image is published to GHCR by the `Publish image` workflow (on a
-`v*` release tag, or manually), so `betterai start` pulls
-`ghcr.io/nicov7/personal-harness-py:<version>` — no local build. Offline/dev, build
-it yourself instead: `docker build -t ghcr.io/nicov7/personal-harness-py:<version> .`
-(the tag must match the installed `betterai` version). Note: the GHCR package must be
-**public** for the anonymous pull to work — a one-time setting after the first publish.
+The container image: `./install.sh` **builds it locally** by default, so `betterai
+start` uses that local image and never pulls — no registry access or `docker login`
+needed. To pull the published image instead (built by the `Publish image` workflow on a
+`v*` tag), run `BETTERAI_SKIP_BUILD=1 ./install.sh` (the GHCR package must be public, or
+`docker login ghcr.io` first for a private one). After a `git pull`, re-run `./install.sh`
+(idempotent — DB password/token preserved) or `docker build -t "$BETTERAI_IMAGE" .` to
+refresh the local image.
 
 ## Development
 
