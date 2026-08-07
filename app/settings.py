@@ -85,6 +85,7 @@ OPTIONAL_KEYS = (
     "BETTERAI_ALLOWED_HOSTS",
     "BETTERAI_EMBEDDING_BASE_URL",
     "BETTERAI_EMBEDDING_API_KEY_FILE",
+    "BETTERAI_SKILLS_TOKEN_FILE",
 )
 
 
@@ -152,6 +153,7 @@ class Settings:
     required_reads_max: int
     skill_sources: tuple[SkillSource, ...]  # detached packs in precedence order (empty = built-ins only)
     skills_sync_ttl: int
+    skills_token_file: str  # "" = anonymous sync (public repos only); a path enables private-source auth
 
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> "Settings":
@@ -191,6 +193,7 @@ class Settings:
             required_reads_max=_positive_int(env, "BETTERAI_REQUIRED_READS_MAX"),
             skill_sources=_skill_sources(env, "BETTERAI_SKILL_SOURCES"),
             skills_sync_ttl=_positive_int(env, "BETTERAI_SKILLS_SYNC_TTL"),
+            skills_token_file=env.get("BETTERAI_SKILLS_TOKEN_FILE", ""),
         )
 
 

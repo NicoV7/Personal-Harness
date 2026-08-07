@@ -123,6 +123,18 @@ class TestFromEnv:
         assert settings.embedding_base_url == "https://api.openai.com/v1"
         assert settings.embedding_api_key_file == "/data/openai-key"
 
+    def test_skills_token_file_is_optional_and_read_when_present(self):
+        # arrange: absent -> "" (anonymous sync, public repos only)
+        settings = Settings.from_env(dict(FULL_ENV))
+        # assert
+        assert settings.skills_token_file == ""
+        # arrange: present -> read through for private-source auth
+        env = dict(FULL_ENV)
+        env["BETTERAI_SKILLS_TOKEN_FILE"] = "/data/skills-token"
+        settings = Settings.from_env(env)
+        # assert
+        assert settings.skills_token_file == "/data/skills-token"
+
     def test_skill_sources_rejects_malformed_json(self):
         # arrange
         env = dict(FULL_ENV)

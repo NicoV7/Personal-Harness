@@ -17,7 +17,7 @@ import pytest
 
 from app.errors import SkillsSyncError
 from app.settings import SkillSource
-from app.sync.skills import SkillsSync, tarball_url
+from app.sync.skills import SkillsSync, api_tarball_url, tarball_url
 from tests.mcp.gate_helpers import FakeCorpus, make_deps, make_settings, make_skill
 
 REPO = "test/skills"
@@ -82,6 +82,69 @@ def test_tarball_url_derivation():
         tarball_url("owner/repo/extra", "main")
     with pytest.raises(SkillsSyncError):
         tarball_url(REPO, "")
+
+
+def test_api_tarball_url_derivation():
+    # arrange / act / assert: the REST tarball endpoint carries owner/repo/ref
+    assert (
+        api_tarball_url(REPO, "main") == "https://api.github.com/repos/test/skills/tarball/main"
+    )
+    with pytest.raises(SkillsSyncError):
+        api_tarball_url("owner/repo/extra", "main")
+    with pytest.raises(SkillsSyncError):
+        api_tarball_url(REPO, "")
+
+
+async def test_run_now_uses_authenticated_tarball_when_token_present(tmp_path):
+    # arrange: a token file makes the source private -> authenticated REST tarball
+    transport, requests = _serving(_targz({"skills/testing/synced-skill.md": SKILL_MD}))
+    token_file = tmp_path / "skills-token"
+    token_file.write_text("ghp_secret\n", encoding="utf-8")
+    settings = make_settings(
+        tmp_path, skill_sources=(_source(),), skills_token_file=str(token_file)
+    )
+    deps = make_deps(tmp_path, settings=settings, sync=SkillsSync(transport=transport))
+
+    # act
+    await deps.sync.run_now(deps)
+
+    # assert: hit api.github.com with a bearer header (token stripped of newline)
+    assert len(requests) == 1
+    assert str(requests[0].url) == "https://api.github.com/repos/test/skills/tarball/main"
+    assert requests[0].headers.get("authorization") == "Bearer ghp_secret"
+    assert requests[0].headers.get("accept") == "application/vnd.github+json"
+
+
+async def test_run_now_stays_anonymous_without_token(tmp_path):
+    # arrange: no token file configured (default) -> anonymous codeload, unchanged
+    transport, requests = _serving(_targz({"skills/testing/synced-skill.md": SKILL_MD}))
+    deps = _sync_deps(tmp_path, transport=transport)
+
+    # act
+    await deps.sync.run_now(deps)
+
+    # assert
+    assert len(requests) == 1
+    assert str(requests[0].url) == "https://codeload.github.com/test/skills/tar.gz/main"
+    assert requests[0].headers.get("authorization") is None
+
+
+async def test_configured_token_file_absent_falls_back_to_anonymous(tmp_path):
+    # arrange: the container path is named but the secret was never written
+    transport, requests = _serving(_targz({"skills/testing/synced-skill.md": SKILL_MD}))
+    settings = make_settings(
+        tmp_path,
+        skill_sources=(_source(),),
+        skills_token_file=str(tmp_path / "missing-token"),
+    )
+    deps = make_deps(tmp_path, settings=settings, sync=SkillsSync(transport=transport))
+
+    # act
+    await deps.sync.run_now(deps)
+
+    # assert: a missing file is anonymous, not an error
+    assert str(requests[0].url) == "https://codeload.github.com/test/skills/tar.gz/main"
+    assert requests[0].headers.get("authorization") is None
 
 
 async def test_run_now_lands_files_and_stamps_marker(tmp_path):

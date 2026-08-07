@@ -51,6 +51,7 @@ def perform_install(
     openrouter_key_file: str = "",
     openrouter_key: str = "",
     openai_key: str = "",
+    skills_token: str = "",
     run_client_exec: bool,
     prompt_improver_model: str = "",
     with_default_skills: bool = False,
@@ -74,7 +75,7 @@ def perform_install(
     root = Path(betterai_root(user_home))
     env_path = root / ".env"
     existing = read_env(env_path) if env_path.exists() else None
-    file_overrides, file_key, file_openai_key = _read_env_file_overrides(env_file)
+    file_overrides, file_key, file_openai_key, file_skills_token = _read_env_file_overrides(env_file)
     step("writing directories")
     for subdir in _SUBDIRS:
         (root / subdir).mkdir(parents=True, exist_ok=True)
@@ -87,6 +88,10 @@ def perform_install(
     # Embedding provider key (OpenAI); reuse the chat key when none is given so a
     # single-provider (all-OpenAI) install still needs only one key.
     write_private(root / "openai-key", _resolve_openai_key(openai_key, file_openai_key, key) + "\n")
+    # Skills token is optional: write the 0600 file only when one is supplied, so a
+    # public-only install leaves it absent and the sync stays anonymous.
+    if resolved_token := _resolve_skills_token(skills_token, file_skills_token):
+        write_private(root / "skills-token", resolved_token + "\n")
     step("rendering .env")
     # Explicit flags win over the env file; both layer over install_env defaults.
     cli_overrides = {
@@ -144,6 +149,11 @@ def install(
     openai_key: str = typer.Option(
         "", "--openai-key", help="OpenAI API key for embeddings; empty reuses the OpenRouter key"
     ),
+    skills_token: str = typer.Option(
+        "",
+        "--skills-token",
+        help="GitHub token to read a private skill source; empty = anonymous (public repos only)",
+    ),
     prompt_improver_model: str = typer.Option(
         "",
         "--prompt-improver-model",
@@ -187,6 +197,7 @@ def install(
             openrouter_key=openrouter_key,
             openrouter_key_file=openrouter_key_file,
             openai_key=openai_key,
+            skills_token=skills_token,
             run_client_exec=os.environ.get("BETTERAI_SKIP_CLIENT_EXEC") != "1",
             prompt_improver_model=prompt_improver_model,
             with_default_skills=with_default_skills,
@@ -546,19 +557,20 @@ def _resolve_openrouter_key(inline: str, key_file: str, env_file_key: str = "") 
     )
 
 
-def _read_env_file_overrides(env_file: str) -> tuple[dict[str, str], str, str]:
+def _read_env_file_overrides(env_file: str) -> tuple[dict[str, str], str, str, str]:
     """Parse the user config-surface `.env`: return (settings overrides, chat key,
-    openai embedding key). Keys are popped so they never land in the generated
-    `.env` as values."""
+    openai embedding key, skills token). Secrets are popped so they never land in
+    the generated `.env` as values."""
     if not env_file:
-        return {}, "", ""
+        return {}, "", "", ""
     source = Path(env_file).expanduser()
     if not source.is_file():
         raise Errors.config_invalid("--env-file", f"no such file: {env_file}")
     overrides = read_env(source)
     chat_key = overrides.pop("BETTERAI_OPENROUTER_API_KEY", "")
     openai_key = overrides.pop("BETTERAI_OPENAI_API_KEY", "")
-    return overrides, chat_key, openai_key
+    skills_token = overrides.pop("BETTERAI_SKILLS_TOKEN", "")
+    return overrides, chat_key, openai_key, skills_token
 
 
 def _resolve_openai_key(inline: str, env_file_key: str, fallback: str) -> str:
@@ -569,6 +581,16 @@ def _resolve_openai_key(inline: str, env_file_key: str, fallback: str) -> str:
         if candidate.strip():
             return candidate.strip()
     return fallback
+
+
+def _resolve_skills_token(inline: str, env_file_key: str) -> str:
+    """GitHub token for private skill sources. Precedence: --skills-token > the
+    --env-file's BETTERAI_SKILLS_TOKEN > the process env var. Never fails: no token
+    means anonymous sync (public repos only), which is the default install."""
+    for candidate in (inline, env_file_key, os.environ.get("BETTERAI_SKILLS_TOKEN", "")):
+        if candidate.strip():
+            return candidate.strip()
+    return ""
 
 
 def _read_key_file(source: str) -> str:

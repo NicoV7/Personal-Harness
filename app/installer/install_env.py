@@ -165,6 +165,10 @@ def install_env_values(
             # Embedding provider's key file (OpenAI); the installer writes it from
             # --openai-key / BETTERAI_OPENAI_API_KEY (or reuses the chat key).
             "BETTERAI_EMBEDDING_API_KEY_FILE": f"{CONTAINER_DATA}/openai-key",
+            # GitHub token for private skill sources; the installer writes it only
+            # when --skills-token / BETTERAI_SKILLS_TOKEN is given, else the file is
+            # absent and the sync stays anonymous (public repos only).
+            "BETTERAI_SKILLS_TOKEN_FILE": f"{CONTAINER_DATA}/skills-token",
             "BETTERAI_COMPOSE_FILE": f"{CONTAINER_DATA}/docker-compose.yml",
             "BETTERAI_DOCKER_SOCK": DOCKER_SOCK,
             # Local embedding model cache on the mounted volume: fastembed

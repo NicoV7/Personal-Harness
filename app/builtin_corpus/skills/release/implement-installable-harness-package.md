@@ -6,7 +6,7 @@ when_to_use: |
   When changing the BetterAI one-command install path, Docker/Supergateway
   bridge, Claude/Codex client adapters, provider config, hook toggles, or
   secret-handling behavior.
-steps_count: 8
+steps_count: 15
 estimated_minutes: 45
 applies_when:
   paths:
@@ -17,6 +17,7 @@ applies_when:
     - src/hooks/**
     - app/installer/**
     - app/cli.py
+    - app/sync/**
   intents:
     - install harness
     - no npx
@@ -113,6 +114,16 @@ starts Docker, and handles bearer/provider secrets.
     then needs no registry access or `docker login` — the only reliable path when the published
     package is private. Publishing stays the fast path (`BETTERAI_SKIP_BUILD=1` to pull instead),
     not a hard requirement.
+15. A PRIVATE github skill source needs a token; a public one does not. `codeload.github.com`
+    (the anonymous `tarball_url()` in `app/sync/skills.py`) can't read a private repo, so when a
+    token is configured the sync fetches `https://api.github.com/repos/{owner}/{repo}/tarball/{ref}`
+    with `Authorization: Bearer <token>` + `Accept: application/vnd.github+json` (`api_tarball_url()`).
+    Keep the token in a 0600 file like the provider keys (`BETTERAI_SKILLS_TOKEN_FILE=/data/skills-token`,
+    written by the installer from `--skills-token` / env-file `BETTERAI_SKILLS_TOKEN`), NEVER inline in
+    `.env`. Resolve it optionally — no token is valid and means anonymous (public repos only); a
+    configured-but-absent file is anonymous too, not an error. The api.github.com tarball root
+    (`{owner}-{repo}-{sha}/`) is the same single-dir shape `_parse_archive` already strips, so only the
+    fetch URL + auth header vary — landing, guards, and reindex are unchanged.
 
 ## What good looks like
 
