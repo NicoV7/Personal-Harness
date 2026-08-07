@@ -50,6 +50,7 @@ def build_settings(**overrides) -> Settings:
         required_reads_max=5,
         skill_sources=(),
         skills_sync_ttl=3600,
+        skills_token_file="",
     )
     values.update(overrides)
     return Settings(**values)

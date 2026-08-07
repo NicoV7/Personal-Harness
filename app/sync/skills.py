@@ -53,6 +53,16 @@ def tarball_url(repo: str, ref: str) -> str:
     raise Errors.skills_sync_failed(repo, "expected 'owner/repo' and a non-empty ref")
 
 
+def api_tarball_url(repo: str, ref: str) -> str:
+    """Authenticated archive URL for owner/repo at a branch or tag. Codeload is
+    anonymous-only, so a private source fetches through the REST API tarball
+    endpoint (redirects to a signed codeload URL) with a bearer token."""
+    parts = repo.split("/")
+    if len(parts) == 2 and all(parts) and ref:
+        return f"https://api.github.com/repos/{parts[0]}/{parts[1]}/tarball/{ref}"
+    raise Errors.skills_sync_failed(repo, "expected 'owner/repo' and a non-empty ref")
+
+
 class SkillsSync:
     """Per-process sync state; heavy collaborators arrive per call via Deps."""
 
@@ -151,7 +161,7 @@ class SkillsSync:
 
     async def _sync_github(self, deps: Deps, source: SkillSource) -> dict:
         etag = (self._source_state(deps, source.id) or {}).get("etag")
-        response = await self._fetch(source, etag)
+        response = await self._fetch(source, etag, _read_token(deps.settings.skills_token_file))
         if response.status_code == 304:
             self._save_source_state(
                 deps, source.id, {"ts": time.time(), "etag": etag, "status": "unchanged"}
@@ -184,9 +194,19 @@ class SkillsSync:
         )
         return {"status": "ok", "written": written}
 
-    async def _fetch(self, source: SkillSource, etag: str | None) -> httpx.Response:
-        target = tarball_url(source.location, source.ref or "")
+    async def _fetch(
+        self, source: SkillSource, etag: str | None, token: str = ""
+    ) -> httpx.Response:
+        # A token routes through the authenticated REST tarball (private repos);
+        # without one the anonymous codeload path is unchanged.
+        if token:
+            target = api_tarball_url(source.location, source.ref or "")
+        else:
+            target = tarball_url(source.location, source.ref or "")
         headers = {"If-None-Match": etag} if etag else {}
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+            headers["Accept"] = "application/vnd.github+json"
         try:
             async with httpx.AsyncClient(
                 follow_redirects=True,
@@ -222,6 +242,18 @@ class SkillsSync:
         marker = _marker_path(deps)
         marker.parent.mkdir(parents=True, exist_ok=True)
         marker.write_text(json.dumps(state), encoding="utf-8")
+
+
+def _read_token(token_file: str) -> str:
+    """The skills auth token, or "" for anonymous sync. A configured-but-absent
+    file is treated as anonymous (not an error): a public-only install can name
+    the container path without ever writing the secret."""
+    if not token_file:
+        return ""
+    path = Path(token_file)
+    if not path.is_file():
+        return ""
+    return path.read_text(encoding="utf-8").strip()
 
 
 def _marker_path(deps: Deps) -> Path:

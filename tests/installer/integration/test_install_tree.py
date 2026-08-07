@@ -45,6 +45,21 @@ def test_install_builds_the_full_tree_with_correct_modes(tmp_path: Path) -> None
         assert (root / subdir).is_dir()
 
 
+def test_skills_token_written_0600_only_when_supplied(tmp_path: Path) -> None:
+    # arrange / act: no token -> the secret file is absent, sync stays anonymous
+    root = _install(tmp_path)
+    # assert
+    assert not (root / "skills-token").exists()
+    # arrange / act: a token -> written 0600, stripped of the trailing newline
+    root = _install(tmp_path, skills_token="ghp_private")
+    token_file = root / "skills-token"
+    # assert
+    assert token_file.read_text().strip() == "ghp_private"
+    assert (token_file.stat().st_mode & 0o777) == 0o600
+    # the container path is always forced into .env regardless of whether a token exists
+    assert "BETTERAI_SKILLS_TOKEN_FILE=/data/skills-token" in (root / ".env").read_text()
+
+
 def test_installed_env_is_fully_explicit_and_reflects_flags(tmp_path: Path) -> None:
     # arrange / act
     root = _install(tmp_path)
