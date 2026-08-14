@@ -53,6 +53,7 @@ def make_settings(tmp_path: Path, **overrides) -> Settings:
         "comment_verbosity": CommentPolicy("default"),
         "read_gate": "on",
         "receipt_gate": "on",
+        "intent_router": "on",
         "required_reads_max": 5,
         "skill_sources": (),
         "skills_sync_ttl": 3600,

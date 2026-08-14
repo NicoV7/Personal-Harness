@@ -92,6 +92,12 @@ routers:
       - if_intent_contains: ["debug", "investigate"]
         domains: [methodology, error-handling, observability]
 
+      # Code-graph work: visualizing/tracing a codebase pulls the
+      # code-graph domain (the codebase-visualizer skill pack: trace_path,
+      # diff_overlay, isometric map) plus structure for architecture rules.
+      - if_intent_contains: ["code graph", "call graph", "who calls", "callers", "callees", "trace path", "dependency graph", "blast radius", "pr impact", "architecture map", "visualize the codebase", "codebase map"]
+        domains: [code-graph, structure]
+
 # ---------------------------------------------------------------------------
 # Defaults
 # ---------------------------------------------------------------------------
