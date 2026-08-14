@@ -206,7 +206,7 @@ class FakePipeline:
         aspects: list[str] | None = None,
         file_paths: list[str] | None = None,
         symbols: list[str] | None = None,
-        domain: str | None = None,
+        domain: str | list[str] | None = None,
         artifact_type: str | None = None,
         top_k: int | None = None,
         on_progress=None,

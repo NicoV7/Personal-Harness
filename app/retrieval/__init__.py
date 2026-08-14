@@ -10,6 +10,7 @@ ingest calls; a miss means the index outlived the corpus and the fix is
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from redisvl.utils.vectorize import BaseVectorizer
@@ -69,7 +70,7 @@ class Retrieval:
         aspects: list[str] | None = None,
         file_paths: list[str] | None = None,
         symbols: list[str] | None = None,
-        domain: str | None = None,
+        domain: str | Sequence[str] | None = None,
         artifact_type: str | None = None,
         top_k: int | None = None,
         on_progress=None,

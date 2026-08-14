@@ -102,3 +102,16 @@ class TestFromFile:
         # act / assert
         with pytest.raises(ArtifactInvalidError):
             DomainRouter.from_file(str(path))
+
+
+class TestBuiltinConfig:
+    def test_code_graph_keywords_route_to_code_graph_domain(self):
+        # arrange (the shipped builtin config, not a fixture)
+        router = DomainRouter.from_file(
+            "app/builtin_corpus/rules/_meta/domain-router.yaml"
+        )
+        # act
+        result = router.route("visualize the codebase and trace the call graph")
+        # assert
+        assert "code-graph" in result.domains
+        assert "by-intent-keyword" in result.fired

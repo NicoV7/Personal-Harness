@@ -18,6 +18,7 @@ must bypass any response cache (determinism carve-out).
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 
 import redis.exceptions
 from redisvl.index import SearchIndex
@@ -53,7 +54,7 @@ def search(
     index: SearchIndex,
     settings: Settings,
     aspects: list[str] | None = None,
-    domain: str | None = None,
+    domain: str | Sequence[str] | None = None,
     artifact_type: str | None = None,
     top_k: int | None = None,
 ) -> list[dict]:
@@ -113,7 +114,7 @@ def _run_hybrid(
     *,
     index: SearchIndex,
     settings: Settings,
-    domain: str | None,
+    domain: str | Sequence[str] | None,
     artifact_type: str | None,
 ) -> list[dict]:
     kwargs: dict = {
@@ -139,10 +140,14 @@ def _run_hybrid(
         raise Errors.query_error(str(exc), cause=exc) from exc
 
 
-def _facet_filter(domain: str | None, artifact_type: str | None) -> FilterExpression | None:
+def _facet_filter(
+    domain: str | Sequence[str] | None, artifact_type: str | None
+) -> FilterExpression | None:
     expressions = []
     if domain:
-        expressions.append(Tag("domain") == domain)
+        # a sequence ORs its values (redisvl Tag == list -> {a|b} semantics)
+        value = domain if isinstance(domain, str) else list(domain)
+        expressions.append(Tag("domain") == value)
     if artifact_type:
         expressions.append(Tag("artifact_type") == artifact_type)
     if not expressions:

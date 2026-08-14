@@ -10,9 +10,10 @@ agent actually loaded them.
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
-from app.corpus.router import glob_to_regex
+from app.corpus.router import DomainRouter, RouteResult, glob_to_regex
 from app.corpus.schema import AppliesWhen, Artifact
 from app.deps import CallMeta, Deps, ProgressFn
 from app.mcp.query_skills.schema import MAX_TOP_K, QueryContext, QuerySkillsInput
@@ -36,12 +37,13 @@ async def handle(
 ) -> dict:
     top_k = min(input.top_k, MAX_TOP_K) if input.top_k else None
     _mark_retrieval_receipt(deps, meta)
+    routed = _routed_domains(deps, input)
     scored = await deps.pipeline.query(
         intent=input.context.intent or "",
         aspects=input.aspects,
         file_paths=input.context.file_paths,
         symbols=input.context.symbols,
-        domain=input.domain,
+        domain=input.domain or (list(routed.domains) if routed else None),
         artifact_type=input.artifact_type,
         top_k=top_k,
         on_progress=on_progress,
@@ -60,6 +62,8 @@ async def handle(
             "forced": [row["id"] for row in rows if row["reason"] == "forced"],
             "overridden_global_ids": overridden,
             "match": match,
+            "routed_domains": list(routed.domains) if routed else None,
+            "router_fired": list(routed.fired) if routed else None,
             # match logging: score components from the scored artifacts (not
             # `rows`, which have dropped text/vector) + the full input block.
             "matches": match_records(scored),
@@ -77,6 +81,22 @@ async def handle(
         meta,
     )
     return {"artifacts": rows, "overridden_global_ids": overridden, "match": match}
+
+
+def _routed_domains(deps: Deps, input: QuerySkillsInput) -> RouteResult | None:
+    """Expand intent+paths to domains via the DomainRouter (v4 distributed routing).
+
+    Applied only when the caller passed no explicit domain AND at least one
+    router rule fired: filtering on the fallback defaults would EXCLUDE
+    relevant off-domain skills, which is a regression, not routing.
+    """
+    if deps.settings.intent_router != "on" or input.domain:
+        return None
+    config = Path(deps.settings.corpus_root) / "rules" / "_meta" / "domain-router.yaml"
+    routed = DomainRouter.from_file(str(config)).route(
+        input.context.intent or "", input.context.file_paths
+    )
+    return routed if routed.fired else None
 
 
 def _row(item: Any) -> dict:

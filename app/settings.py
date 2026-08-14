@@ -150,6 +150,7 @@ class Settings:
     comment_verbosity: CommentPolicy
     read_gate: str  # "off" is the explicit escape hatch: delivery/receipts/audit still run
     receipt_gate: str  # mirrors read_gate: "off" disables only the deny
+    intent_router: str  # "on" expands intent->domains into the retrieval facet; "off" = pre-wiring behavior
     required_reads_max: int
     skill_sources: tuple[SkillSource, ...]  # detached packs in precedence order (empty = built-ins only)
     skills_sync_ttl: int
@@ -190,6 +191,7 @@ class Settings:
             comment_verbosity=_comment_policy(env, "BETTERAI_COMMENT_VERBOSITY"),
             read_gate=_choice(env, "BETTERAI_READ_GATE", READ_GATE_MODES),
             receipt_gate=_choice(env, "BETTERAI_RECEIPT_GATE", RECEIPT_GATE_MODES),
+            intent_router=_optional_choice(env, "BETTERAI_INTENT_ROUTER", ("on", "off"), "on"),
             required_reads_max=_positive_int(env, "BETTERAI_REQUIRED_READS_MAX"),
             skill_sources=_skill_sources(env, "BETTERAI_SKILL_SOURCES"),
             skills_sync_ttl=_positive_int(env, "BETTERAI_SKILLS_SYNC_TTL"),
@@ -222,6 +224,15 @@ def _unit_interval(env: Mapping[str, str], key: str) -> float:
 
 def _choice(env: Mapping[str, str], key: str, allowed: tuple[str, ...]) -> str:
     raw = env[key]
+    if raw not in allowed:
+        raise Errors.config_invalid(key, f"expected one of {allowed}, got {raw!r}")
+    return raw
+
+
+def _optional_choice(
+    env: Mapping[str, str], key: str, allowed: tuple[str, ...], default: str
+) -> str:
+    raw = env.get(key, default)
     if raw not in allowed:
         raise Errors.config_invalid(key, f"expected one of {allowed}, got {raw!r}")
     return raw
